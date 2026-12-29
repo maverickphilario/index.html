@@ -1,0 +1,6 @@
+{
+  "name": "Catatan BAB",
+  "description": "Pelacak kesehatan pencernaan harian dengan analisis pintar, grafik Bristol, dock liquid glass solid, dan mini-game 3D interaktif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

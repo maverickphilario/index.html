@@ -1,0 +1,293 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-cream-50: #fdfbf7;
+  --color-cream-100: #f7f1e5;
+  --color-cream-200: #efe3ce;
+  --color-cream-300: #e2ceaf;
+  --color-cream-400: #d1b58d;
+
+  --color-cocoa-300: #c39a79;
+  --color-cocoa-400: #a67b5b;
+  --color-cocoa-500: #8b5e3c;
+  --color-cocoa-600: #724a2d;
+  --color-cocoa-700: #5a3820;
+  --color-cocoa-800: #432815;
+  --color-cocoa-900: #2d1b0e;
+
+  --color-sage-50: #f2f6f2;
+  --color-sage-100: #e2ece2;
+  --color-sage-200: #c5d9c5;
+  --color-sage-400: #7da17f;
+  --color-sage-500: #5b845e;
+  --color-sage-600: #476b4a;
+  --color-sage-700: #355238;
+}
+
+@layer base {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+    background-color: #faf5ec;
+    color: #432815;
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+/* Warm apothecary ambient canvas — clean, quiet, cohesive */
+.ambient-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: #faf5ec;
+  background-image:
+    radial-gradient(ellipse 80% 55% at 8% 0%, rgba(239, 227, 206, 0.85) 0%, transparent 60%),
+    radial-gradient(ellipse 65% 50% at 96% 10%, rgba(197, 217, 197, 0.55) 0%, transparent 55%),
+    radial-gradient(ellipse 60% 45% at 75% 100%, rgba(226, 206, 175, 0.48) 0%, transparent 55%);
+}
+
+/* Solid tactile surface cards (single-level elevation, no messy double borders) */
+.surface-card {
+  background-color: #fffdf9;
+  border: 1px solid #e7d8c1;
+  box-shadow: 0 12px 28px -20px rgba(67, 40, 21, 0.25);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 200ms ease;
+}
+
+.surface-card-soft {
+  background-color: #f6efe2;
+  border: 1px solid #e2ceaf;
+}
+
+.surface-card-sage {
+  background-color: #eef4ee;
+  border: 1px solid #c5d9c5;
+}
+
+.surface-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: #c39a79;
+  box-shadow: 0 16px 32px -20px rgba(67, 40, 21, 0.3);
+}
+
+/* Time slot input containers */
+.time-slot-field {
+  background-color: #f9f3e8;
+  border: 1px solid #e2ceaf;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.time-slot-field:focus-within {
+  background-color: #ffffff;
+  border-color: #8b5e3c;
+  box-shadow: 0 0 0 3px rgba(226, 206, 175, 0.7);
+}
+
+/* Tactile SOLID (non-transparent) Liquid Glass Bottom Dock */
+.solid-liquid-dock {
+  background: linear-gradient(180deg, #fffdf8 0%, #f5ebd8 58%, #ebd9bc 100%);
+  border: 1.5px solid #dec7a3;
+  box-shadow:
+    0 22px 42px -14px rgba(58, 34, 16, 0.34),
+    0 8px 18px -8px rgba(67, 40, 21, 0.22),
+    inset 0 2px 1px #ffffff,
+    inset 0 -3px 6px rgba(139, 94, 60, 0.14);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.solid-liquid-lens {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #aa7852 0%, #8b5e3c 48%, #6d4629 100%);
+  border: 1px solid #5d3a21;
+  box-shadow:
+    0 10px 22px -6px rgba(67, 40, 21, 0.52),
+    0 3px 8px -2px rgba(45, 27, 14, 0.35),
+    inset 0 2px 2px rgba(255, 244, 228, 0.45),
+    inset 0 -3px 6px rgba(45, 27, 14, 0.4);
+  pointer-events: none;
+  z-index: 1;
+  transform-origin: center center;
+  will-change: transform, width;
+  overflow: hidden;
+}
+
+/* Sweeping specular crest on top of the solid liquid capsule */
+.solid-liquid-lens::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 12%;
+  right: 12%;
+  height: 38%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(255, 248, 236, 0.42) 0%, rgba(255, 248, 236, 0.04) 100%);
+  pointer-events: none;
+}
+
+/* Dynamic glossy highlight spot that follows drag velocity */
+.solid-liquid-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: radial-gradient(circle at var(--sheen-x, 50%) 20%, rgba(255, 246, 232, 0.38) 0%, transparent 62%);
+  pointer-events: none;
+}
+
+.dock-item-btn {
+  position: relative;
+  z-index: 2;
+  transition: color 180ms ease;
+}
+
+/* Refined water range input */
+input[type="range"].water-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    #5b845e 0%,
+    #5b845e var(--slider-pct, 30%),
+    #e8dcc8 var(--slider-pct, 30%),
+    #e8dcc8 100%
+  );
+  outline: none;
+}
+
+input[type="range"].water-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #fffdf9 0%, #f0e3cd 100%);
+  border: 2.5px solid #476b4a;
+  box-shadow: 0 3px 8px rgba(45, 27, 14, 0.25);
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].water-slider::-webkit-slider-thumb:hover,
+input[type="range"].water-slider::-webkit-slider-thumb:active {
+  transform: scale(1.16);
+}
+
+input[type="range"].water-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #fffdf9 0%, #f0e3cd 100%);
+  border: 2.5px solid #476b4a;
+  box-shadow: 0 3px 8px rgba(45, 27, 14, 0.25);
+  cursor: pointer;
+}
+
+/* Subtle view transition */
+@keyframes panelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-panel-enter {
+  animation: panelEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Gentle mascot idle float */
+@keyframes mascotFloat {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes handWave {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  30% {
+    transform: rotate(-14deg);
+  }
+  70% {
+    transform: rotate(10deg);
+  }
+}
+
+.mascot-float {
+  animation: mascotFloat 3.6s ease-in-out infinite;
+}
+
+.mascot-wave {
+  transform-origin: 76px 66px;
+  animation: handWave 2.6s ease-in-out infinite;
+}
+
+/* Focus ring consistency */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #8b5e3c;
+  outline-offset: 2px;
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #faf5ec;
+}
+::-webkit-scrollbar-thumb {
+  background: #d9c3a2;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #bfa179;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .animate-panel-enter,
+  .mascot-float,
+  .mascot-wave {
+    animation: none !important;
+  }
+  .surface-card,
+  .dock-item-btn {
+    transition: none !important;
+  }
+}

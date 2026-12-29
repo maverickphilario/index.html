@@ -1,0 +1,164 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeAdditionalNote,
+  buildHeatmapDays,
+  combineDateAndTime,
+  computeDefaultEndTime,
+  computeReminderState,
+  computeSmartFeedback,
+  computeStats,
+  filterRecords,
+  formatClockWIB,
+  formatDateTimeID,
+  formatDurationLabel,
+  formatLitersID,
+  generateSmartCheckinAnalysis,
+  getDateOnlyID,
+  getDayNameID,
+  getTimeRangeID,
+} from './digestiveLogic';
+import type { BabRecord } from '../types/tracker';
+
+test('Indonesian date and time formatters return readable values without crashing', () => {
+  const sample = '2026-12-28T07:25'; // Monday
+  assert.equal(getDayNameID(sample), 'Senin');
+  assert.equal(getDateOnlyID(sample), '28 Des 2026');
+  assert.equal(formatClockWIB('07:25'), '07:25 WIB');
+  assert.equal(formatDurationLabel('07:25', '07:35'), '10 menit');
+  assert.equal(formatDurationLabel('23:55', '00:10'), '15 menit');
+  assert.equal(formatDurationLabel('08:00', '09:30'), '1 jam 30 mnt');
+  assert.equal(computeDefaultEndTime('23:55', 10), '00:05');
+  assert.equal(combineDateAndTime('2026-12-28', '08:15'), '2026-12-28T08:15');
+  assert.match(formatDateTimeID(sample), /Senin, 28 Des 2026 · 07:25 WIB/);
+  assert.equal(
+    getTimeRangeID({ dateTime: sample, timeStart: '07:25', timeEnd: '07:35' }),
+    '07:25 WIB – 07:35 WIB (10 menit)'
+  );
+  assert.equal(formatLitersID(1.5), '1,5 L');
+  assert.equal(formatLitersID(2.0), '2 L');
+  assert.equal(formatLitersID(2.25), '2,25 L');
+});
+
+test('analyzeAdditionalNote detects pain, fiber habits, and Bristol fallback', () => {
+  const pain = analyzeAdditionalNote('Agak nyeri dan keras saat mengejan', 2);
+  assert.equal(pain.hasNote, true);
+  assert.ok(pain.tags.some((t) => t.tone === 'alert'));
+
+  const good = analyzeAdditionalNote('Lancar banget setelah minum air hangat dan makan pepaya', 4);
+  assert.ok(good.tags.some((t) => t.tone === 'positive'));
+
+  const empty = analyzeAdditionalNote('   ', 4);
+  assert.equal(empty.hasNote, false);
+  assert.equal(empty.tags.length, 0);
+
+  const fallbackHard = analyzeAdditionalNote('Biasa saja', 1);
+  assert.equal(fallbackHard.tags[0]?.label, 'Pada feses keras');
+});
+
+test('generateSmartCheckinAnalysis scores healthy vs risky habits appropriately', () => {
+  const records: BabRecord[] = [
+    {
+      id: '1',
+      dateTime: '2026-12-28T07:00',
+      timeStart: '07:00',
+      timeEnd: '07:08',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: 'Lancar',
+      createdAt: '2026-12-28T07:08',
+    },
+  ];
+  const nowMs = new Date('2026-12-28T10:00').getTime();
+
+  const healthy = generateSmartCheckinAnalysis(
+    ['Salad', 'Nasi merah'],
+    2.5,
+    'Ya',
+    'Tidak ada',
+    records,
+    nowMs
+  );
+  assert.ok(healthy.score >= 85);
+  assert.equal(healthy.label, 'Sangat Baik!');
+  assert.equal(healthy.actions.length, 3);
+
+  const risky = generateSmartCheckinAnalysis(
+    ['Indomie', 'Junk food'],
+    0.5,
+    'Belum',
+    'Kembung',
+    records,
+    nowMs
+  );
+  assert.ok(risky.score < 50);
+  assert.match(risky.actions[0], /Tambah minum/);
+});
+
+test('computeStats, computeReminderState, computeSmartFeedback, filterRecords, and buildHeatmapDays work accurately', () => {
+  const now = new Date('2026-12-28T12:00');
+  const records: BabRecord[] = [
+    {
+      id: 'a',
+      dateTime: '2026-12-28T07:00',
+      timeStart: '07:00',
+      timeEnd: '07:07',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: 'Lancar dan lega',
+      createdAt: '2026-12-28T07:07',
+    },
+    {
+      id: 'b',
+      dateTime: '2026-12-26T08:00',
+      timeStart: '08:00',
+      timeEnd: '08:10',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2026-12-26T08:10',
+    },
+    {
+      id: 'c',
+      dateTime: '2026-11-10T09:00',
+      timeStart: '09:00',
+      timeEnd: '09:08',
+      type: 2,
+      color: 'Cokelat Tua',
+      note: 'Keras',
+      createdAt: '2026-11-10T09:08',
+    },
+  ];
+
+  const stats = computeStats(records, now);
+  assert.equal(stats.countToday, 1);
+  assert.equal(stats.countWeek, 2);
+  assert.equal(stats.countMonth, 2);
+  assert.equal(stats.countYear, 3);
+  assert.equal(stats.topTypeValue, 4);
+  assert.equal(stats.monthlyCounts[11], 2);
+  assert.equal(stats.monthlyCounts[10], 1);
+
+  const healthyReminder = computeReminderState(records, 'Rina', now.getTime());
+  assert.equal(healthyReminder.status, 'healthy');
+
+  const overdueReminder = computeReminderState(
+    [records[2]],
+    'Rina',
+    new Date('2026-11-15T10:00').getTime()
+  );
+  assert.equal(overdueReminder.status, 'overdue');
+  assert.equal(overdueReminder.daysSinceLast, 5);
+
+  const feedback = computeSmartFeedback(records, stats.countMonth, stats.countWeek, now);
+  assert.equal(feedback.tone, 'ideal');
+
+  assert.equal(filterRecords(records, 'month', '', 'all', now).length, 2);
+  assert.equal(filterRecords(records, 'all', 'keras', 'all', now).length, 1);
+  assert.equal(filterRecords(records, 'all', '', 'Ideal', now).length, 2);
+
+  const heatmap = buildHeatmapDays(records, 7, now);
+  assert.equal(heatmap.length, 7);
+  assert.equal(heatmap[heatmap.length - 1].isToday, true);
+  assert.equal(heatmap[heatmap.length - 1].count, 1);
+});
