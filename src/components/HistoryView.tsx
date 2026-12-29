@@ -13,6 +13,7 @@ import { BristolArtwork } from './BristolArtwork';
 
 interface HistoryViewProps {
   records: BabRecord[];
+  referenceDate: Date;
   onAdd: () => void;
   onEdit: (record: BabRecord) => void;
   onDelete: (record: BabRecord) => void;
@@ -28,14 +29,20 @@ const NOTE_TONE_CLASSES: Record<string, string> = {
 
 const CATEGORIES = ['all', 'Ideal', 'Normal', 'Sembelit', 'Agak Lunak', 'Diare'] as const;
 
-export const HistoryView: React.FC<HistoryViewProps> = ({ records, onAdd, onEdit, onDelete }) => {
+export const HistoryView: React.FC<HistoryViewProps> = ({
+  records,
+  referenceDate,
+  onAdd,
+  onEdit,
+  onDelete,
+}) => {
   const [period, setPeriod] = useState<HistoryFilter>('all');
   const [category, setCategory] = useState<string>('all');
   const [query, setQuery] = useState<string>('');
 
   const filtered = useMemo(
-    () => filterRecords(records, period, query, category),
-    [records, period, query, category]
+    () => filterRecords(records, period, query, category, referenceDate),
+    [records, period, query, category, referenceDate]
   );
 
   return (
@@ -44,7 +51,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ records, onAdd, onEdit
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-cocoa-900">Riwayat Catatan</h1>
           <p className="text-sm text-cocoa-600 mt-1">
-            {filtered.length} catatan ditampilkan · tersimpan otomatis di perangkatmu.
+            {filtered.length} catatan ditampilkan.
           </p>
         </div>
 
@@ -113,12 +120,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ records, onAdd, onEdit
       {/* Records List */}
       {filtered.length === 0 ? (
         <div className="surface-card rounded-3xl border-dashed border-cream-300 p-10 text-center space-y-2">
-          <h2 className="text-base font-extrabold text-cocoa-900">Belum ada catatan yang cocok</h2>
-          <p className="text-sm text-cocoa-600 max-w-sm mx-auto">
-            {records.length === 0
-              ? 'Tekan Tambah Catatan untuk membuat catatan BAB pertamamu.'
-              : 'Coba ubah filter periode, kategori, atau kata kunci pencarian.'}
-          </p>
+          <h2 className="text-base font-extrabold text-cocoa-900">
+            {records.length === 0 ? 'Belum ada catatan' : 'Belum ada catatan yang cocok'}
+          </h2>
+          {records.length > 0 && (
+            <p className="text-sm text-cocoa-600 max-w-sm mx-auto">
+              Coba ubah filter periode, kategori, atau kata kunci pencarian.
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-3" data-testid="records-list">

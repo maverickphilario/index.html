@@ -49,7 +49,7 @@
   }
 }
 
-/* Warm apothecary ambient canvas — clean, quiet, cohesive */
+/* Warm apothecary ambient canvas — lightweight & smooth */
 .ambient-canvas {
   position: fixed;
   inset: 0;
@@ -57,17 +57,18 @@
   pointer-events: none;
   background-color: #faf5ec;
   background-image:
-    radial-gradient(ellipse 80% 55% at 8% 0%, rgba(239, 227, 206, 0.85) 0%, transparent 60%),
-    radial-gradient(ellipse 65% 50% at 96% 10%, rgba(197, 217, 197, 0.55) 0%, transparent 55%),
-    radial-gradient(ellipse 60% 45% at 75% 100%, rgba(226, 206, 175, 0.48) 0%, transparent 55%);
+    radial-gradient(ellipse 75% 50% at 8% 0%, rgba(239, 227, 206, 0.72) 0%, transparent 62%),
+    radial-gradient(ellipse 60% 45% at 96% 12%, rgba(197, 217, 197, 0.44) 0%, transparent 58%);
+  contain: strict;
 }
 
-/* Solid tactile surface cards (single-level elevation, no messy double borders) */
+/* Solid tactile surface cards (lightweight elevation + smooth transform) */
 .surface-card {
   background-color: #fffdf9;
   border: 1px solid #e7d8c1;
-  box-shadow: 0 12px 28px -20px rgba(67, 40, 21, 0.25);
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms ease, border-color 200ms ease;
+  box-shadow: 0 8px 20px -16px rgba(67, 40, 21, 0.22);
+  contain: layout style;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
 }
 
 .surface-card-soft {
@@ -81,9 +82,8 @@
 }
 
 .surface-card-interactive:hover {
-  transform: translateY(-2px);
+  transform: translate3d(0, -2px, 0);
   border-color: #c39a79;
-  box-shadow: 0 16px 32px -20px rgba(67, 40, 21, 0.3);
 }
 
 /* Time slot input containers */
@@ -204,20 +204,21 @@ input[type="range"].water-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
-/* Subtle view transition */
+/* Subtle GPU-composited view transition */
 @keyframes panelEnter {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-panel-enter {
-  animation: panelEnter 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: panelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
 }
 
 /* Gentle mascot idle float */

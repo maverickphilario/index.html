@@ -95,9 +95,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
         <h1 className="text-2xl sm:text-3xl font-extrabold text-cocoa-900">
           Cek Gaya Hidup & Analisis
         </h1>
-        <p className="text-sm text-cocoa-600 mt-1">
-          Catat menu makan, hidrasi air putih, aktivitas fisik, dan keluhan perut hari ini.
-        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -247,9 +244,9 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
           </button>
         </form>
 
-        {/* Right Column: Result Card + History */}
+        {/* Right Column: Result Card (after submit) + History */}
         <div className="lg:col-span-5 space-y-5">
-          {latestResult ? (
+          {latestResult && (
             <div
               data-testid="analysis-result-card"
               className="surface-card-sage rounded-3xl p-6 space-y-4 animate-panel-enter"
@@ -296,13 +293,6 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                   ))}
                 </ol>
               </div>
-            </div>
-          ) : (
-            <div className="surface-card-soft rounded-3xl p-6 space-y-2">
-              <h2 className="text-base font-extrabold text-cocoa-900">Siap dianalisis</h2>
-              <p className="text-sm text-cocoa-600 leading-relaxed">
-                Lengkapi form gaya hidup di samping lalu tekan <strong>Analisis Sekarang</strong> untuk melihat skor dan 3 saran aksi yang disesuaikan dengan catatan BAB terakhirmu.
-              </p>
             </div>
           )}
 

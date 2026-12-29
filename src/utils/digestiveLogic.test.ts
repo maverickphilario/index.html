@@ -16,7 +16,9 @@ import {
   generateSmartCheckinAnalysis,
   getDateOnlyID,
   getDayNameID,
+  getLocalDateKey,
   getTimeRangeID,
+  msUntilNextLocalMidnight,
 } from './digestiveLogic';
 import type { BabRecord } from '../types/tracker';
 
@@ -162,3 +164,58 @@ test('computeStats, computeReminderState, computeSmartFeedback, filterRecords, a
   assert.equal(heatmap[heatmap.length - 1].isToday, true);
   assert.equal(heatmap[heatmap.length - 1].count, 1);
 });
+
+test('date rollover helpers and statistics transition cleanly from Dec 31 2026 to Jan 1 2027', () => {
+  const newYearsEve = new Date(2026, 11, 31, 23, 59, 0, 0);
+  const newYearsDay = new Date(2027, 0, 1, 0, 5, 0, 0);
+
+  assert.equal(getLocalDateKey(newYearsEve), '2026-12-31');
+  assert.equal(getLocalDateKey(newYearsDay), '2027-01-01');
+
+  const msLeft = msUntilNextLocalMidnight(newYearsEve);
+  assert.equal(msLeft, 61_000);
+
+  const records: BabRecord[] = [
+    {
+      id: 'dec2026',
+      dateTime: '2026-12-31T21:00',
+      timeStart: '21:00',
+      timeEnd: '21:05',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2026-12-31T21:05',
+    },
+    {
+      id: 'jan2027',
+      dateTime: '2027-01-01T00:04',
+      timeStart: '00:04',
+      timeEnd: '00:09',
+      type: 3,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2027-01-01T00:09',
+    },
+  ];
+
+  const stats2026 = computeStats([records[0]], newYearsEve);
+  assert.equal(stats2026.countYear, 1);
+  assert.equal(stats2026.countMonth, 1);
+  assert.equal(stats2026.monthlyCounts[11], 1);
+
+  const stats2027 = computeStats(records, newYearsDay);
+  assert.equal(stats2027.countYear, 1);
+  assert.equal(stats2027.countMonth, 1);
+  assert.equal(stats2027.countToday, 1);
+  assert.equal(stats2027.countWeek, 2);
+  assert.equal(stats2027.monthlyCounts[0], 1);
+  assert.equal(stats2027.monthlyCounts[11], 0);
+
+  const heatmap2027 = buildHeatmapDays(records, 28, newYearsDay);
+  assert.equal(heatmap2027.length, 28);
+  assert.equal(heatmap2027[heatmap2027.length - 1].dateKey, '2027-01-01');
+  assert.equal(heatmap2027[heatmap2027.length - 1].isToday, true);
+  assert.equal(heatmap2027[heatmap2027.length - 2].dateKey, '2026-12-31');
+  assert.equal(heatmap2027[heatmap2027.length - 2].count, 1);
+});
+

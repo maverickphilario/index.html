@@ -153,6 +153,14 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
   boopCountRef.current = boopCount;
   bestScoreRef.current = bestScore;
 
+  const wakeLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      wakeLoopRef.current?.();
+    }
+  }, [visible]);
+
   useEffect(() => {
     document.body.dataset.state = mode === 'game' ? gamePhase : 'studio';
   }, [mode, gamePhase]);
@@ -187,7 +195,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -695,10 +703,23 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
       frameId = window.setTimeout(poll, 6);
     }
 
+    let loopRunning = false;
+
     const scheduleNext = () => {
       if (disposed) return;
+      if (!visibleRef.current) {
+        loopRunning = false;
+        return;
+      }
+      loopRunning = true;
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
+    };
+
+    wakeLoopRef.current = () => {
+      if (disposed || loopRunning) return;
+      lastNow = performance.now();
+      scheduleNext();
     };
 
     const tick = () => {
@@ -707,9 +728,9 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
       const rawDt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
-      // Skip rendering while hidden tab isn't shown
+      // Fully suspend rendering loop while hidden so other tabs stay 100% lightweight
       if (!visibleRef.current) {
-        scheduleNext();
+        loopRunning = false;
         return;
       }
 
@@ -1005,6 +1026,8 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
 
     return () => {
       disposed = true;
+      loopRunning = false;
+      wakeLoopRef.current = null;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
@@ -1054,9 +1077,6 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-cocoa-900">
             Studio Poop 3D
           </h2>
-          <p className="text-sm text-cocoa-600 mt-1">
-            Karakter porselen 3D interaktif dan mini-game Tangkap Sehat di panggung travertine.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

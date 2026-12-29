@@ -11,7 +11,7 @@ import {
   Tooltip,
 } from 'chart.js';
 import { BRISTOL_SCALE, MONTH_NAMES } from '../data/constants';
-import type { HeatmapDay, SmartFeedback, TrackerStats } from '../types/tracker';
+import type { HeatmapDay, TrackerStats } from '../types/tracker';
 
 Chart.register(
   BarController,
@@ -26,19 +26,19 @@ Chart.register(
 
 interface StatsViewProps {
   stats: TrackerStats;
-  feedback: SmartFeedback;
   heatmapDays: HeatmapDay[];
+  referenceDate: Date;
 }
 
-export const StatsView: React.FC<StatsViewProps> = ({ stats, feedback, heatmapDays }) => {
+export const StatsView: React.FC<StatsViewProps> = ({ stats, heatmapDays, referenceDate }) => {
   const monthlyCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bristolCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const monthlyChartRef = useRef<Chart | null>(null);
   const bristolChartRef = useRef<Chart | null>(null);
 
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonthLabel = `${MONTH_NAMES[now.getMonth()]} ${currentYear}`;
+  const currentYear = referenceDate.getFullYear();
+  const currentMonth = referenceDate.getMonth();
+  const currentMonthLabel = `${MONTH_NAMES[currentMonth]} ${currentYear}`;
 
   useEffect(() => {
     const monthlyEl = monthlyCanvasRef.current;
@@ -53,7 +53,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ stats, feedback, heatmapDa
               label: 'Jumlah BAB',
               data: stats.monthlyCounts,
               backgroundColor: MONTH_NAMES.map((_, idx) =>
-                idx === now.getMonth() ? '#5B845E' : '#A67B5B'
+                idx === currentMonth ? '#5B845E' : '#A67B5B'
               ),
               borderRadius: 10,
               borderSkipped: false,
@@ -133,7 +133,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ stats, feedback, heatmapDa
       monthlyChartRef.current = null;
       bristolChartRef.current = null;
     };
-  }, [stats.monthlyCounts, stats.bristolCounts]);
+  }, [stats.monthlyCounts, stats.bristolCounts, currentMonth, currentYear]);
 
   const hasBristolData = stats.bristolCounts.some((c) => c > 0);
 
@@ -143,20 +143,6 @@ export const StatsView: React.FC<StatsViewProps> = ({ stats, feedback, heatmapDa
         <h1 className="text-2xl sm:text-3xl font-extrabold text-cocoa-900">
           Statistik Pencernaan
         </h1>
-        <p className="text-sm text-cocoa-600 mt-1">
-          Ringkasan ritme {currentMonthLabel}, distribusi skala Bristol, dan kalender 28 hari.
-        </p>
-      </div>
-
-      {/* Insight Banner */}
-      <div className="surface-card-sage rounded-3xl p-6 space-y-2">
-        <h2 className="text-base font-extrabold text-cocoa-900">Insight & Feedback Pintar</h2>
-        <p className="text-sm text-cocoa-800 leading-relaxed">{feedback.text}</p>
-        {feedback.note && (
-          <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
-            {feedback.note}
-          </p>
-        )}
       </div>
 
       {/* Summary 3 KPI */}

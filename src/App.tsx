@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HelpCircle, Plus } from 'lucide-react';
-import { createSeedCheckins, createSeedRecords, DEFAULT_PROFILE, STORAGE_KEYS } from './data/constants';
+import { STORAGE_KEYS } from './data/constants';
 import {
   buildHeatmapDays,
   computeReminderState,
   computeSmartFeedback,
   computeStats,
+  getLocalDateKey,
+  msUntilNextLocalMidnight,
 } from './utils/digestiveLogic';
 import {
-  exportBackupJSON,
   generateId,
   hydrateInitialData,
-  parseBackupJSON,
   saveLocal,
 } from './utils/storage';
 import type { BabRecord, LifestyleCheckin, TabId, UserProfile } from './types/tracker';
@@ -65,17 +65,63 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const stats = useMemo(() => computeStats(records), [records]);
+  const [currentDateKey, setCurrentDateKey] = useState<string>(() => getLocalDateKey());
+
+  useEffect(() => {
+    let midnightTimer = 0;
+
+    const syncDate = () => {
+      const nextKey = getLocalDateKey();
+      setCurrentDateKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+
+    const scheduleNextMidnight = () => {
+      window.clearTimeout(midnightTimer);
+      midnightTimer = window.setTimeout(() => {
+        syncDate();
+        scheduleNextMidnight();
+      }, msUntilNextLocalMidnight());
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncDate();
+        scheduleNextMidnight();
+      }
+    };
+
+    scheduleNextMidnight();
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearTimeout(midnightTimer);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, []);
+
+  const referenceDate = useMemo(() => {
+    const [year, month, day] = currentDateKey.split('-').map(Number);
+    return new Date(year, (month || 1) - 1, day || 1, 12, 0, 0, 0);
+  }, [currentDateKey]);
+
+  const effectiveNow = useMemo(() => {
+    const now = new Date();
+    return getLocalDateKey(now) === currentDateKey ? now : referenceDate;
+  }, [currentDateKey, referenceDate]);
+
+  const stats = useMemo(() => computeStats(records, effectiveNow), [records, effectiveNow]);
   const reminder = useMemo(
-    () => computeReminderState(records, profile.name),
-    [records, profile.name]
+    () => computeReminderState(records, profile.name, effectiveNow.getTime()),
+    [records, profile.name, effectiveNow]
   );
   const feedback = useMemo(
-    () => computeSmartFeedback(records, stats.countMonth, stats.countWeek),
-    [records, stats.countMonth, stats.countWeek]
+    () => computeSmartFeedback(records, stats.countMonth, stats.countWeek, effectiveNow),
+    [records, stats.countMonth, stats.countWeek, effectiveNow]
   );
-  const weekDays = useMemo(() => buildHeatmapDays(records, 7), [records]);
-  const heatmapDays = useMemo(() => buildHeatmapDays(records, 28), [records]);
+  const weekDays = useMemo(() => buildHeatmapDays(records, 7, effectiveNow), [records, effectiveNow]);
+  const heatmapDays = useMemo(() => buildHeatmapDays(records, 28, effectiveNow), [records, effectiveNow]);
 
   const latestWaterLiters = useMemo(() => {
     if (checkins.length === 0) return null;
@@ -166,120 +212,28 @@ export default function App() {
     showToast('Profil berhasil disimpan.');
   };
 
-  const handleExportBackup = () => {
-    const json = exportBackupJSON(records, checkins, profile);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `catatan-bab-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    showToast('Cadangan JSON berhasil diunduh.');
-  };
-
-  const handleImportBackup = (raw: string) => {
-    const parsed = parseBackupJSON(raw);
-    if (!parsed) {
-      showToast('File JSON tidak valid.');
-      return;
-    }
-    setRecords(parsed.records);
-    setCheckins(parsed.checkins);
-    setProfile(parsed.profile);
-    saveLocal(STORAGE_KEYS.records, parsed.records);
-    saveLocal(STORAGE_KEYS.checkins, parsed.checkins);
-    saveLocal(STORAGE_KEYS.profile, parsed.profile);
-    saveLocal(STORAGE_KEYS.seeded, true);
-    saveLocal(STORAGE_KEYS.clearedV3, true);
-    showToast('Data berhasil dipulihkan dari cadangan.');
-  };
-
-  const handleRequestResetDemo = () => {
-    setPendingConfirm({
-      title: 'Pulihkan data contoh?',
-      message: 'Catatan saat ini akan diganti dengan data contoh untuk melihat grafik dan fitur.',
-      confirmLabel: 'Ya, Pulihkan',
-      action: () => {
-        const nextRecs = createSeedRecords();
-        const nextChks = createSeedCheckins();
-        setRecords(nextRecs);
-        setCheckins(nextChks);
-        saveLocal(STORAGE_KEYS.records, nextRecs);
-        saveLocal(STORAGE_KEYS.checkins, nextChks);
-        saveLocal(STORAGE_KEYS.seeded, true);
-        saveLocal(STORAGE_KEYS.clearedV3, true);
-        setPendingConfirm(null);
-        showToast('Data contoh berhasil dipulihkan.');
-      },
-    });
-  };
-
-  const handleRequestClearAll = () => {
-    setPendingConfirm({
-      title: 'Hapus semua data?',
-      message: 'Semua catatan BAB, riwayat check-in, dan profil akan dikosongkan permanen di perangkat ini.',
-      confirmLabel: 'Hapus Semua',
-      action: () => {
-        setRecords([]);
-        setCheckins([]);
-        setProfile({ ...DEFAULT_PROFILE });
-        saveLocal(STORAGE_KEYS.records, []);
-        saveLocal(STORAGE_KEYS.checkins, []);
-        saveLocal(STORAGE_KEYS.profile, DEFAULT_PROFILE);
-        saveLocal(STORAGE_KEYS.seeded, true);
-        saveLocal(STORAGE_KEYS.clearedV3, true);
-        setPendingConfirm(null);
-        showToast('Semua data berhasil dibersihkan.');
-      },
-    });
-  };
-
   return (
     <div className="min-h-screen flex flex-col">
       <div className="ambient-canvas" aria-hidden="true" />
 
-      {/* Clean 1-row, 3-zone top bar */}
-      <header className="sticky top-0 z-30 bg-[#FAF5EC]/95 border-b border-cream-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
+      {/* Clean 1-row, 2-zone top bar */}
+      <header className="sticky top-0 z-30 bg-[#FAF5EC] border-b border-cream-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-[68px] flex items-center justify-between gap-4">
+          {/* Zone 1: Brand wordmark + tiny credit line */}
           <button
             type="button"
             onClick={() => handleTabChange('beranda')}
-            className="text-lg font-extrabold tracking-tight text-cocoa-900 whitespace-nowrap shrink-0 cursor-pointer font-[var(--font-display)]"
+            className="flex flex-col items-start leading-none text-left whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Catatan BAB
+            <span className="text-lg font-extrabold tracking-tight text-cocoa-900 font-[var(--font-display)]">
+              Catatan BAB
+            </span>
+            <span className="mt-1 text-[10px] leading-[1.15] font-medium text-cocoa-500">
+              Made by MavePhil · All rights reserved.
+            </span>
           </button>
 
-          {/* Zone 2: Concise single-line desktop nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-cocoa-600" aria-label="Navigasi atas">
-            {(
-              [
-                { id: 'beranda', label: 'Beranda' },
-                { id: 'riwayat', label: 'Riwayat' },
-                { id: 'analisis', label: 'Analisis' },
-                { id: 'statistik', label: 'Statistik' },
-                { id: 'poop3d', label: 'Studio 3D' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleTabChange(item.id)}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
-                  activeTab === item.id
-                    ? 'text-cocoa-900 border-cocoa-600'
-                    : 'border-transparent hover:text-cocoa-900'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Zone 3: Smart Ask icon + Primary action */}
+          {/* Zone 2: Smart Ask icon + Primary action */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -308,7 +262,6 @@ export default function App() {
         {activeTab === 'beranda' && (
           <HomeView
             profile={profile}
-            records={records}
             stats={stats}
             reminder={reminder}
             feedback={feedback}
@@ -322,6 +275,7 @@ export default function App() {
         {activeTab === 'riwayat' && (
           <HistoryView
             records={records}
+            referenceDate={effectiveNow}
             onAdd={openAddModal}
             onEdit={openEditModal}
             onDelete={handleRequestDeleteRecord}
@@ -338,7 +292,7 @@ export default function App() {
         )}
 
         {activeTab === 'statistik' && (
-          <StatsView stats={stats} feedback={feedback} heatmapDays={heatmapDays} />
+          <StatsView stats={stats} heatmapDays={heatmapDays} referenceDate={effectiveNow} />
         )}
 
         {activeTab === 'profil' && (
@@ -347,10 +301,6 @@ export default function App() {
             recordCount={records.length}
             checkinCount={checkins.length}
             onSaveProfile={handleSaveProfile}
-            onExportBackup={handleExportBackup}
-            onImportBackup={handleImportBackup}
-            onRequestResetDemo={handleRequestResetDemo}
-            onRequestClearAll={handleRequestClearAll}
           />
         )}
 
