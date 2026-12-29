@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Catatan BAB">
+  <defs>
+    <radialGradient id="bgGrad" cx="35%" cy="22%" r="85%">
+      <stop offset="0%" stop-color="#FFFDF8" />
+      <stop offset="58%" stop-color="#F6EFE1" />
+      <stop offset="100%" stop-color="#EADBC1" />
+    </radialGradient>
+    <linearGradient id="poopGrad" x1="28%" y1="10%" x2="74%" y2="95%">
+      <stop offset="0%" stop-color="#B07D54" />
+      <stop offset="48%" stop-color="#8B5E3C" />
+      <stop offset="100%" stop-color="#694225" />
+    </linearGradient>
+    <linearGradient id="poopHi" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D8B392" stop-opacity="0.88" />
+      <stop offset="100%" stop-color="#B07D54" stop-opacity="0" />
+    </linearGradient>
+    <radialGradient id="groundShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4A2E1A" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#4A2E1A" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Rounded app-icon canvas -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#DFCCB0" stroke-width="4" stroke-opacity="0.55" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="256" cy="418" rx="146" ry="26" fill="url(#groundShadow)" />
+
+  <!-- Cute Cartoon Poop Swirl -->
+  <g transform="translate(0, 6)">
+    <!-- Base silhouette -->
+    <path
+      d="M256 76
+         C244 118, 190 128, 188 178
+         C188 190, 193 200, 200 207
+         C142 216, 114 252, 114 294
+         C114 307, 118 318, 124 328
+         C92 341, 76 365, 76 392
+         C76 426, 122 440, 256 440
+         C390 440, 436 426, 436 392
+         C436 365, 420 341, 388 328
+         C394 318, 398 307, 398 294
+         C398 252, 370 216, 312 207
+         C319 200, 324 190, 324 178
+         C324 134, 286 116, 256 76 Z"
+      fill="url(#poopGrad)"
+      stroke="#4E2F19"
+      stroke-width="15"
+      stroke-linejoin="round"
+    />
+
+    <!-- Soft tier fold contours -->
+    <path
+      d="M196 208 C222 224, 290 224, 316 208"
+      fill="none"
+      stroke="#5A371E"
+      stroke-width="11"
+      stroke-linecap="round"
+      opacity="0.58"
+    />
+    <path
+      d="M126 326 C172 346, 340 346, 386 326"
+      fill="none"
+      stroke="#5A371E"
+      stroke-width="12"
+      stroke-linecap="round"
+      opacity="0.48"
+    />
+
+    <!-- Warm glossy highlights -->
+    <path
+      d="M236 126 C214 142, 204 162, 208 180"
+      fill="none"
+      stroke="url(#poopHi)"
+      stroke-width="16"
+      stroke-linecap="round"
+    />
+    <path
+      d="M148 278 C154 248, 186 228, 224 226"
+      fill="none"
+      stroke="#DEC0A3"
+      stroke-width="18"
+      stroke-linecap="round"
+      opacity="0.62"
+    />
+    <path
+      d="M110 382 C112 362, 134 348, 168 344"
+      fill="none"
+      stroke="#D4B08F"
+      stroke-width="14"
+      stroke-linecap="round"
+      opacity="0.45"
+    />
+
+    <!-- Expressive glossy eyes -->
+    <g>
+      <circle cx="204" cy="300" r="30" fill="#2D1B0E" />
+      <circle cx="308" cy="300" r="30" fill="#2D1B0E" />
+      <circle cx="195" cy="288" r="11" fill="#FFFFFF" />
+      <circle cx="299" cy="288" r="11" fill="#FFFFFF" />
+      <circle cx="215" cy="311" r="5" fill="#FFFFFF" opacity="0.9" />
+      <circle cx="319" cy="311" r="5" fill="#FFFFFF" opacity="0.9" />
+    </g>
+
+    <!-- Soft rosy cheeks -->
+    <ellipse cx="152" cy="338" rx="26" ry="15" fill="#F2A4AE" opacity="0.78" />
+    <ellipse cx="360" cy="338" rx="26" ry="15" fill="#F2A4AE" opacity="0.78" />
+
+    <!-- Happy cartoon smile -->
+    <path
+      d="M224 342 C236 376, 276 376, 288 342"
+      fill="#4D2618"
+      stroke="#2D1B0E"
+      stroke-width="12"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M238 358 C248 368, 264 368, 274 358"
+      fill="none"
+      stroke="#F294A2"
+      stroke-width="10"
+      stroke-linecap="round"
+      opacity="0.88"
+    />
+  </g>
+</svg>
