@@ -537,43 +537,63 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       }
     };
 
-    // Touch / pointer swipe controls anywhere on canvas
+    // Touch / pointer swipe controls anywhere on canvas (supports chained swipes with zero delay)
+    let activeSwipePointerId: number | null = null;
     let swipeStartX = 0;
     let swipeStartY = 0;
-    let swiping = false;
-    let swipeFired = false;
+    let lastSwipeTime = 0;
+    let swipeArmed = false;
 
     const onPointerDown = (e: PointerEvent) => {
-      swiping = true;
-      swipeFired = false;
+      if (phaseRef.current !== 'playing') return;
+      e.preventDefault();
+      activeSwipePointerId = e.pointerId;
+      swipeArmed = true;
       swipeStartX = e.clientX;
       swipeStartY = e.clientY;
+      try {
+        domCanvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointers without capture support
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!swiping || swipeFired || phaseRef.current !== 'playing') return;
+      if (activeSwipePointerId === null || e.pointerId !== activeSwipePointerId || phaseRef.current !== 'playing') {
+        return;
+      }
+      e.preventDefault();
       const dx = e.clientX - swipeStartX;
       const dy = e.clientY - swipeStartY;
-      const threshold = 26;
-      if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
-      swipeFired = true;
-      if (Math.abs(dx) > Math.abs(dy)) {
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const now = performance.now();
+      const threshold = swipeArmed ? 16 : 38;
+      if (!swipeArmed && now - lastSwipeTime < 140) return;
+      if (absX < threshold && absY < threshold) return;
+
+      if (absX > absY) {
         moveLane(dx > 0 ? 1 : -1);
       } else {
         if (dy < 0) doJump();
         else doSlide();
       }
+      swipeStartX = e.clientX;
+      swipeStartY = e.clientY;
+      swipeArmed = false;
+      lastSwipeTime = now;
     };
 
-    const onPointerUp = () => {
-      swiping = false;
-      swipeFired = false;
+    const onPointerUp = (e: PointerEvent) => {
+      if (activeSwipePointerId !== null && e.pointerId !== activeSwipePointerId) return;
+      activeSwipePointerId = null;
+      swipeArmed = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
     const domCanvas = renderer.domElement;
-    domCanvas.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
+    domCanvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
@@ -1122,21 +1142,29 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
 
       {/* Subtle mobile touch thumb pad during play (desktop uses keyboard/swipe) */}
       {phase === 'playing' && (
-        <div className="md:hidden absolute inset-x-0 bottom-3 px-4 z-10 flex items-center justify-between pointer-events-none">
+        <div className="md:hidden absolute inset-x-0 bottom-3 px-4 z-10 flex items-center justify-between pointer-events-none select-none">
           <div className="flex items-center gap-2 pointer-events-auto">
             <button
               type="button"
-              onClick={() => controlsRef.current?.moveLane(-1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                controlsRef.current?.moveLane(-1);
+              }}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label="Jalur kiri"
-              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95"
+              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95 touch-none select-none"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
             <button
               type="button"
-              onClick={() => controlsRef.current?.moveLane(1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                controlsRef.current?.moveLane(1);
+              }}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label="Jalur kanan"
-              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95"
+              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95 touch-none select-none"
             >
               <ArrowRight className="w-5 h-5" />
             </button>
@@ -1144,17 +1172,25 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           <div className="flex items-center gap-2 pointer-events-auto">
             <button
               type="button"
-              onClick={() => controlsRef.current?.slide()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                controlsRef.current?.slide();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label="Merunduk"
-              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95"
+              className="w-12 h-12 rounded-2xl bg-[#FFFDF9]/90 border border-[#DEC7A3] text-cocoa-900 flex items-center justify-center shadow-sm active:scale-95 touch-none select-none"
             >
               <ArrowDown className="w-5 h-5" />
             </button>
             <button
               type="button"
-              onClick={() => controlsRef.current?.jump()}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                controlsRef.current?.jump();
+              }}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label="Lompat"
-              className="w-12 h-12 rounded-2xl bg-sage-600 border border-sage-700 text-white flex items-center justify-center shadow-sm active:scale-95"
+              className="w-12 h-12 rounded-2xl bg-sage-600 border border-sage-700 text-white flex items-center justify-center shadow-sm active:scale-95 touch-none select-none"
             >
               <ArrowUp className="w-5 h-5" />
             </button>

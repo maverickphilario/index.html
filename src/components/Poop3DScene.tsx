@@ -619,14 +619,17 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
     };
 
     // Pointer handling: Orbit + Raycast Boop in Interaksi mode, direct glide targeting in Game mode
+    let activePointerId: number | null = null;
     let isDragging = false;
     let moved = false;
     let lastPX = 0;
     let lastPY = 0;
     _raycaster.layers.set(1);
 
+    const domCanvas = renderer.domElement;
+
     const updatePointerTarget = (clientX: number, clientY: number) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      const rect = domCanvas.getBoundingClientRect();
       _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       _raycaster.layers.set(0);
@@ -641,17 +644,25 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      e.preventDefault();
+      activePointerId = e.pointerId;
       isDragging = true;
       moved = false;
       lastPX = e.clientX;
       lastPY = e.clientY;
+      try {
+        domCanvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore synthetic pointers without capture support
+      }
       if (modeRef.current === 'game' && gamePhaseRef.current === 'playing') {
         updatePointerTarget(e.clientX, e.clientY);
       }
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!isDragging) return;
+      if (!isDragging || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+      e.preventDefault();
       const dx = e.clientX - lastPX;
       const dy = e.clientY - lastPY;
       if (Math.hypot(dx, dy) > 4) moved = true;
@@ -668,8 +679,9 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
       if (modeRef.current === 'interact' && isDragging && !moved) {
-        const rect = renderer.domElement.getBoundingClientRect();
+        const rect = domCanvas.getBoundingClientRect();
         _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         _raycaster.layers.set(1);
@@ -684,14 +696,22 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
           applyMoodVisual(moods[Math.floor(Math.random() * moods.length)], true, true);
         }
       }
+      activePointerId = null;
       isDragging = false;
       pointerTargetActive = false;
     };
 
-    const domCanvas = renderer.domElement;
-    domCanvas.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
+    const onPointerCancel = (e: PointerEvent) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      isDragging = false;
+      pointerTargetActive = false;
+    };
+
+    domCanvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
 
     // Resize observer
     const onResize = () => {
@@ -797,19 +817,24 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
         if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ -= 1;
         if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ += 1;
 
+        let pointerDist = 0;
+        let usingPointerFollow = false;
         if (moveX === 0 && moveZ === 0 && pointerTargetActive) {
           const dx = pointerTargetX - playerX;
           const dz = pointerTargetZ - playerZ;
-          const dist = Math.hypot(dx, dz);
-          if (dist > 0.08) {
-            moveX = dx / dist;
-            moveZ = dz / dist;
+          pointerDist = Math.hypot(dx, dz);
+          if (pointerDist > 0.05) {
+            moveX = dx / pointerDist;
+            moveZ = dz / pointerDist;
+            usingPointerFollow = true;
           }
         }
 
         const mag = Math.hypot(moveX, moveZ);
         if (mag > 0.01) {
-          const speed = 4.6;
+          const speed = usingPointerFollow
+            ? Math.min(7.2, 4.2 + pointerDist * 2.8)
+            : 4.6;
           const vx = (moveX / mag) * speed;
           const vz = (moveZ / mag) * speed;
           const nextPos = stepPlayerPosition(playerX, playerZ, vx, vz, simDt);
@@ -1081,6 +1106,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
       domCanvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       clearFallingItems();
       textures.dispose();
       envTarget.dispose();

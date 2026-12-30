@@ -4,6 +4,7 @@ import {
   CLIMB_BASE_JUMP_VY,
   CLIMB_PIXELS_PER_METER,
   CLIMB_SPRING_JUMP_VY,
+  CLIMB_WORLD_WIDTH,
   checkPlatformBounce,
   computeClimbJumpVelocity,
   createInitialClimbPlayer,
@@ -11,6 +12,7 @@ import {
   itemEnergyGain,
   stepClimbPlayerHorizontal,
   stepClimbPlayerVertical,
+  wrapClimbX,
   type ClimbPlatform,
 } from './climbLogic';
 
@@ -73,4 +75,28 @@ test('generateClimbPlatformStep spawns wide checkpoint ledge at 50m and energy r
   assert.equal(cpStep.platform.checkpointMeter, 50);
   assert.ok(cpStep.platform.width > 300);
   assert.ok(itemEnergyGain('fiber') > itemEnergyGain('water'));
+});
+
+test('wrapClimbX wraps past both horizontal edges symmetrically', () => {
+  assert.equal(wrapClimbX(120), 120);
+  assert.equal(wrapClimbX(-13), CLIMB_WORLD_WIDTH + 12);
+  assert.equal(wrapClimbX(CLIMB_WORLD_WIDTH + 13), -12);
+});
+
+test('stepClimbPlayerHorizontal supports clamped analog input and snaps to zero when released', () => {
+  const halfPlayer = createInitialClimbPlayer();
+  const fullPlayer = createInitialClimbPlayer();
+  const overPlayer = createInitialClimbPlayer();
+
+  stepClimbPlayerHorizontal(halfPlayer, 0.5, 0.04);
+  stepClimbPlayerHorizontal(fullPlayer, 1, 0.04);
+  stepClimbPlayerHorizontal(overPlayer, 2.5, 0.04);
+
+  assert.ok(Math.abs(halfPlayer.vx - fullPlayer.vx * 0.5) < 0.001);
+  assert.equal(overPlayer.vx, fullPlayer.vx);
+
+  for (let i = 0; i < 40; i++) {
+    stepClimbPlayerHorizontal(fullPlayer, 0, 0.04);
+  }
+  assert.equal(fullPlayer.vx, 0);
 });

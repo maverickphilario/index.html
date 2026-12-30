@@ -15,6 +15,7 @@ import {
   itemScoreGain,
   stepClimbPlayerHorizontal,
   stepClimbPlayerVertical,
+  wrapClimbX,
   type ClimbItem,
   type ClimbPlatform,
 } from '../game/climbLogic';
@@ -322,7 +323,9 @@ export const PoopClimbScene: React.FC<PoopClimbSceneProps> = ({ finishId, onExit
     let keyRight = false;
     let btnLeft = false;
     let btnRight = false;
-    let dragDir = 0;
+    let activeDragPointerId: number | null = null;
+    let lastDragClientX = 0;
+    let pendingDragDx = 0;
     let time = 0;
     let lastUiSync = 0;
 
@@ -526,34 +529,44 @@ export const PoopClimbScene: React.FC<PoopClimbSceneProps> = ({ finishId, onExit
       else if (e.code === 'ArrowRight' || e.code === 'KeyD') keyRight = false;
     };
 
-    // Direct touch/pointer steering on canvas (drag left/right of player or tap left/right half)
-    let pointerActive = false;
-    const updateDragDir = (clientX: number) => {
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const relX = ((clientX - rect.left) / rect.width) * CLIMB_WORLD_WIDTH;
-      if (relX < player.x - 16) dragDir = -1;
-      else if (relX > player.x + 16) dragDir = 1;
-      else dragDir = 0;
-    };
+    // Smooth 1:1 relative horizontal drag steering (zero overshoot, zero edge-flip!)
     const onPointerDown = (e: PointerEvent) => {
       if (phaseRef.current !== 'playing') return;
-      pointerActive = true;
-      updateDragDir(e.clientX);
+      if (activeDragPointerId !== null) return;
+      e.preventDefault();
+      activeDragPointerId = e.pointerId;
+      lastDragClientX = e.clientX;
+      pendingDragDx = 0;
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture isn't supported
+      }
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (!pointerActive || phaseRef.current !== 'playing') return;
-      updateDragDir(e.clientX);
+      if (e.pointerId !== activeDragPointerId || phaseRef.current !== 'playing') return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const dxPx = e.clientX - lastDragClientX;
+      lastDragClientX = e.clientX;
+      // Convert screen drag pixels directly into logical world units with gentle 0.88 damping
+      const dxWorld = (dxPx / rect.width) * CLIMB_WORLD_WIDTH * 0.88;
+      pendingDragDx = Math.max(-90, Math.min(90, pendingDragDx + dxWorld));
     };
-    const onPointerUp = () => {
-      pointerActive = false;
-      dragDir = 0;
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== activeDragPointerId) return;
+      activeDragPointerId = null;
+      pendingDragDx = 0;
+      player.vx = 0;
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    canvas.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    canvas.addEventListener('pointermove', onPointerMove, { passive: false });
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
@@ -805,10 +818,21 @@ export const PoopClimbScene: React.FC<PoopClimbSceneProps> = ({ finishId, onExit
         player.y = 22 + Math.abs(Math.sin(time * 4.5)) * 26;
         player.vy = Math.cos(time * 4.5) * 140;
       } else if (phaseRef.current === 'playing') {
-        // Horizontal steering
-        const dir =
-          keyLeft || btnLeft ? -1 : keyRight || btnRight ? 1 : dragDir;
-        stepClimbPlayerHorizontal(player, dir, dt);
+        // Horizontal steering: smooth 1:1 drag (stops dead on hold/release) OR crisp analog keyboard/button input
+        if (Math.abs(pendingDragDx) > 0.05) {
+          const step = pendingDragDx * Math.min(1, dt * 26);
+          pendingDragDx -= step;
+          player.x = wrapClimbX(player.x + step);
+          player.vx = 0;
+          if (step < -0.4) player.facing = -1;
+          else if (step > 0.4) player.facing = 1;
+        } else if (activeDragPointerId !== null) {
+          pendingDragDx = 0;
+          player.vx = 0;
+        } else {
+          const dir = keyLeft || btnLeft ? -1 : keyRight || btnRight ? 1 : 0;
+          stepClimbPlayerHorizontal(player, dir, dt);
+        }
 
         // Moving platforms slide left/right
         platforms.forEach((p) => {
@@ -933,7 +957,9 @@ export const PoopClimbScene: React.FC<PoopClimbSceneProps> = ({ finishId, onExit
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       canvas.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
     };
@@ -1127,25 +1153,41 @@ export const PoopClimbScene: React.FC<PoopClimbSceneProps> = ({ finishId, onExit
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onPointerDown={() => controlsRef.current?.setInputLeft(true)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              controlsRef.current?.setInputLeft(true);
+            }}
             onPointerUp={() => controlsRef.current?.setInputLeft(false)}
-            onPointerLeave={() => controlsRef.current?.setInputLeft(false)}
             onPointerCancel={() => controlsRef.current?.setInputLeft(false)}
+            onContextMenu={(e) => e.preventDefault()}
             aria-label="Geser kiri"
-            className="w-11 h-10 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-900 flex items-center justify-center active:scale-95 cursor-pointer touch-none"
+            className="w-12 h-11 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-900 flex items-center justify-center active:scale-95 active:bg-cream-200 cursor-pointer touch-none select-none"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-5 h-5" />
           </button>
           <button
             type="button"
-            onPointerDown={() => controlsRef.current?.setInputRight(true)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              controlsRef.current?.setInputRight(true);
+            }}
             onPointerUp={() => controlsRef.current?.setInputRight(false)}
-            onPointerLeave={() => controlsRef.current?.setInputRight(false)}
             onPointerCancel={() => controlsRef.current?.setInputRight(false)}
+            onContextMenu={(e) => e.preventDefault()}
             aria-label="Geser kanan"
-            className="w-11 h-10 rounded-xl bg-sage-600 hover:bg-sage-700 text-white flex items-center justify-center active:scale-95 cursor-pointer touch-none"
+            className="w-12 h-11 rounded-xl bg-sage-600 hover:bg-sage-700 text-white flex items-center justify-center active:scale-95 active:bg-sage-700 cursor-pointer touch-none select-none"
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-5 h-5" />
           </button>
         </div>
       </div>

@@ -39,7 +39,7 @@ export interface ClimbPlayerState {
 export const CLIMB_WORLD_WIDTH = 420;
 export const CLIMB_WORLD_HEIGHT = 600;
 export const CLIMB_GRAVITY = 1280;
-export const CLIMB_MOVE_SPEED = 290;
+export const CLIMB_MOVE_SPEED = 235;
 export const CLIMB_BASE_JUMP_VY = 640;
 export const CLIMB_SPRING_JUMP_VY = 940;
 export const CLIMB_PLAYER_RADIUS_X = 20;
@@ -70,23 +70,29 @@ export function computeClimbJumpVelocity(energy: number, isSpring = false): numb
   return CLIMB_BASE_JUMP_VY * multiplier;
 }
 
+export function wrapClimbX(x: number): number {
+  if (x < -12) return CLIMB_WORLD_WIDTH + 12;
+  if (x > CLIMB_WORLD_WIDTH + 12) return -12;
+  return x;
+}
+
 export function stepClimbPlayerHorizontal(
   player: ClimbPlayerState,
-  inputDir: number, // -1, 0, or 1
+  inputDir: number, // analog -1..1
   rawDt: number
 ): void {
   const dt = Math.min(0.05, Math.max(0, rawDt));
-  const targetVx = inputDir * CLIMB_MOVE_SPEED;
-  const accel = inputDir !== 0 ? 15 : 10;
+  const clampedInput = Math.max(-1, Math.min(1, inputDir));
+  const targetVx = clampedInput * CLIMB_MOVE_SPEED;
+  const accel = Math.abs(clampedInput) > 0.01 ? 11.5 : 14;
   player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
-  player.x += player.vx * dt;
+  if (Math.abs(clampedInput) <= 0.01 && Math.abs(player.vx) < 4) {
+    player.vx = 0;
+  }
+  player.x = wrapClimbX(player.x + player.vx * dt);
 
-  if (inputDir < 0) player.facing = -1;
-  else if (inputDir > 0) player.facing = 1;
-
-  // Classic vertical climber wrap-around edges
-  if (player.x < -12) player.x = CLIMB_WORLD_WIDTH + 12;
-  else if (player.x > CLIMB_WORLD_WIDTH + 12) player.x = -12;
+  if (clampedInput < -0.05) player.facing = -1;
+  else if (clampedInput > 0.05) player.facing = 1;
 }
 
 export function stepClimbPlayerVertical(

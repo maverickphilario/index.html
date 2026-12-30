@@ -749,35 +749,45 @@ export const PoopDinoScene: React.FC<PoopDinoSceneProps> = ({ finishId, onExitTo
       }
     };
 
-    // Touch / pointer swipe directly on the canvas
+    // Zero-delay touch/pointer controls directly on canvas:
+    // Tap fires jump immediately on pointerdown; dragging down >18px triggers duck/fast-fall.
+    let activePointerId: number | null = null;
     let startY = 0;
-    let swiped = false;
+    let swipedDown = false;
     const onPointerDown = (e: PointerEvent) => {
       if (phaseRef.current !== 'playing') return;
+      e.preventDefault();
+      activePointerId = e.pointerId;
       startY = e.clientY;
-      swiped = false;
+      swipedDown = false;
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      doJump();
     };
     const onPointerMove = (e: PointerEvent) => {
-      if (phaseRef.current !== 'playing' || swiped) return;
-      if (e.clientY - startY > 28) {
-        swiped = true;
+      if (e.pointerId !== activePointerId || phaseRef.current !== 'playing' || swipedDown) return;
+      if (e.clientY - startY > 18) {
+        e.preventDefault();
+        swipedDown = true;
         doDuck(true);
       }
     };
-    const onPointerUp = () => {
-      if (phaseRef.current !== 'playing') return;
-      if (swiped) {
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== activePointerId) return;
+      if (swipedDown) {
         doDuck(false);
-      } else {
-        doJump();
       }
-      swiped = false;
+      activePointerId = null;
+      swipedDown = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+    canvas.addEventListener('pointermove', onPointerMove, { passive: false });
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerUp);
 
@@ -1206,21 +1216,33 @@ export const PoopDinoScene: React.FC<PoopDinoSceneProps> = ({ finishId, onExitTo
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onPointerDown={() => controlsRef.current?.duck(true)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              controlsRef.current?.duck(true);
+            }}
             onPointerUp={() => controlsRef.current?.duck(false)}
-            onPointerLeave={() => controlsRef.current?.duck(false)}
             onPointerCancel={() => controlsRef.current?.duck(false)}
+            onContextMenu={(e) => e.preventDefault()}
             aria-label="Merunduk"
-            className="px-3.5 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-900 text-xs font-bold flex items-center gap-1.5 active:scale-95 cursor-pointer touch-none"
+            className="px-4 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-900 text-xs font-bold flex items-center gap-1.5 active:scale-95 cursor-pointer touch-none select-none"
           >
             <ArrowDown className="w-3.5 h-3.5" />
             Merunduk
           </button>
           <button
             type="button"
-            onClick={() => controlsRef.current?.jump()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              controlsRef.current?.jump();
+            }}
+            onContextMenu={(e) => e.preventDefault()}
             aria-label="Lompat"
-            className="px-3.5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 cursor-pointer touch-none"
+            className="px-4 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-bold flex items-center gap-1.5 active:scale-95 cursor-pointer touch-none select-none"
           >
             <ArrowUp className="w-3.5 h-3.5" />
             Lompat
