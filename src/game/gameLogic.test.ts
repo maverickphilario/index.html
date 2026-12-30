@@ -21,12 +21,20 @@ test('clampToArena keeps player inside the circular travertine stage', () => {
   assert.equal(outside.z, 0);
 });
 
-test('computeDifficulty ramps spawn speed, fall speed, and hazard probability over time', () => {
+test('computeDifficulty ramps spawn speed, fall speed, and chili waves over time', () => {
   const start = computeDifficulty(0);
-  const later = computeDifficulty(60);
-  assert.ok(later.spawnInterval < start.spawnInterval);
-  assert.ok(later.fallSpeed > start.fallSpeed);
-  assert.ok(later.hazardChance > start.hazardChance);
+  const mid = computeDifficulty(30);
+  const late = computeDifficulty(80);
+  assert.ok(mid.spawnInterval < start.spawnInterval);
+  assert.ok(late.spawnInterval < mid.spawnInterval);
+  assert.ok(late.fallSpeed > mid.fallSpeed);
+  assert.ok(mid.hazardChance > start.hazardChance);
+  assert.ok(late.hazardChance > mid.hazardChance);
+  assert.ok(late.hazardChance <= 0.68);
+  assert.equal(start.extraChiliMax, 0);
+  assert.ok(mid.extraChiliMax >= 1);
+  assert.ok(late.extraChiliMax >= 3);
+  assert.ok(late.extraChiliChance > mid.extraChiliChance);
 });
 
 test('chooseItemKind respects hazard probability band', () => {

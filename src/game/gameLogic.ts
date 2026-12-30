@@ -23,6 +23,8 @@ export interface DifficultyParams {
   spawnInterval: number;
   fallSpeed: number;
   hazardChance: number;
+  extraChiliChance: number;
+  extraChiliMax: number;
 }
 
 export interface CatchResolution {
@@ -45,15 +47,32 @@ export function clampToArena(x: number, z: number, maxRadius: number = ARENA_RAD
 }
 
 /**
- * 3-knob difficulty ramp (spawn rate, fall speed, hazard mix) keeping the opening 10-15s welcoming.
+ * Escalating difficulty ramp: opening ~8s stays welcoming, then chilies (hazards)
+ * become steadily more frequent and begin dropping in bonus extra pairs/trios.
  */
 export function computeDifficulty(elapsedSeconds: number): DifficultyParams {
   const t = Math.max(0, elapsedSeconds);
   const ramp = Math.min(1, t / 75);
+  const lateRamp = Math.min(1, Math.max(0, (t - 18) / 85));
+
+  let hazardChance = 0.14;
+  if (t >= 6) {
+    hazardChance = Math.min(0.68, 0.2 + ramp * 0.34 + lateRamp * 0.14);
+  }
+
+  let extraChiliMax = 0;
+  let extraChiliChance = 0;
+  if (t >= 18) {
+    extraChiliMax = t >= 65 ? 3 : t >= 38 ? 2 : 1;
+    extraChiliChance = Math.min(0.88, 0.28 + lateRamp * 0.6);
+  }
+
   return {
-    spawnInterval: 1.25 - ramp * 0.68, // 1.25s -> 0.57s
-    fallSpeed: 2.3 + ramp * 2.4, // 2.3 -> 4.7 u/s
-    hazardChance: t < 6 ? 0.12 : 0.18 + ramp * 0.24, // 12% intro -> 42% peak
+    spawnInterval: Math.max(0.44, 1.22 - ramp * 0.66 - lateRamp * 0.12), // 1.22s -> 0.44s
+    fallSpeed: 2.35 + ramp * 2.15 + lateRamp * 0.6, // 2.35 -> 5.1 u/s
+    hazardChance,
+    extraChiliChance,
+    extraChiliMax,
   };
 }
 

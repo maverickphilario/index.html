@@ -292,7 +292,15 @@ export default function App() {
         )}
 
         {activeTab === 'statistik' && (
-          <StatsView stats={stats} heatmapDays={heatmapDays} referenceDate={effectiveNow} />
+          <StatsView
+            stats={stats}
+            heatmapDays={heatmapDays}
+            referenceDate={effectiveNow}
+            records={records}
+            checkins={checkins}
+            profile={profile}
+            onExportNotice={showToast}
+          />
         )}
 
         {activeTab === 'profil' && (

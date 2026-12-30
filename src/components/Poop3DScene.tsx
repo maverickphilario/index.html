@@ -2,20 +2,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  ArrowUp,
+  Bug,
   ChevronDown,
   ChevronUp,
   Droplets,
   Flame,
+  Footprints,
   Gamepad2,
   Heart,
   Leaf,
+  Mountain,
   Pause,
   Play,
   RotateCcw,
   Sparkles,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
+import { LariSehatScene } from './LariSehatScene';
+import { PoopDinoScene } from './PoopDinoScene';
+import { PoopClimbScene } from './PoopClimbScene';
 import { POOP_FINISHES, STORAGE_KEYS } from '../data/constants';
 import {
   ARENA_RADIUS,
@@ -37,6 +45,7 @@ import {
   createHeroMascot,
   createProceduralTextures,
   createSanctuaryEnvironment,
+  createSmellyAuraAndFlies,
   createWaterDropProp,
   type MascotRig,
 } from '../game/proceduralAssets';
@@ -111,7 +120,11 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
   const [mode, setMode] = useState<SceneMode>('interact');
   const [gamePhase, setGamePhase] = useState<GamePhase>('title');
   const [mood, setMood] = useState<GameMood>('happy');
-  const [finishId, setFinishId] = useState<PoopFinishId>('cocoa');
+  const [smellyOn, setSmellyOn] = useState<boolean>(true);
+  const [finishId, setFinishId] = useState<PoopFinishId>(() => {
+    const saved = loadLocal<PoopFinishId>(STORAGE_KEYS.finishId, 'cocoa');
+    return POOP_FINISHES.some((f) => f.id === saved) ? saved : 'cocoa';
+  });
   const [boopCount, setBoopCount] = useState<number>(() => loadLocal<number>(STORAGE_KEYS.boopCount, 0));
   const [score, setScore] = useState<number>(0);
   const [combo, setCombo] = useState<number>(0);
@@ -153,13 +166,16 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
   boopCountRef.current = boopCount;
   bestScoreRef.current = bestScore;
 
+  const smellyOnRef = useRef<boolean>(smellyOn);
+  smellyOnRef.current = smellyOn;
+
   const wakeLoopRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (visible) {
+    if (visible && mode !== 'runner' && mode !== 'dino' && mode !== 'climb') {
       wakeLoopRef.current?.();
     }
-  }, [visible]);
+  }, [visible, mode]);
 
   useEffect(() => {
     document.body.dataset.state = mode === 'game' ? gamePhase : 'studio';
@@ -250,6 +266,10 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
     const initialFinish = POOP_FINISHES[0];
     const mascot: MascotRig = createHeroMascot(textures, initialFinish, !isSoftwareGl);
     scene.add(mascot.root);
+
+    // Funny green smelly aura, rising stink puffs & buzzing flies in Interaksi showcase
+    const smellyRig = createSmellyAuraAndFlies();
+    mascot.root.add(smellyRig.root);
 
     // Ambient floating dust motes (InstancedMesh)
     const MOTE_COUNT = 36;
@@ -368,13 +388,24 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
       }
     };
 
-    const spawnFallingItem = () => {
+    const spawnFallingItem = (
+      forcedKind?: FallingItemKind,
+      avoidPoint?: { x: number; z: number },
+      yOffset: number = 0
+    ): { x: number; z: number } => {
       const diff = computeDifficulty(gameElapsed);
-      const kind: FallingItemKind = chooseItemKind(Math.random(), diff.hazardChance);
-      const r = Math.sqrt(Math.random()) * (ARENA_RADIUS - 0.35);
-      const theta = Math.random() * Math.PI * 2;
-      const x = Math.cos(theta) * r;
-      const z = Math.sin(theta) * r;
+      const kind: FallingItemKind = forcedKind ?? chooseItemKind(Math.random(), diff.hazardChance);
+      let x = 0;
+      let z = 0;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const r = Math.sqrt(Math.random()) * (ARENA_RADIUS - 0.35);
+        const theta = Math.random() * Math.PI * 2;
+        x = Math.cos(theta) * r;
+        z = Math.sin(theta) * r;
+        if (!avoidPoint || Math.hypot(x - avoidPoint.x, z - avoidPoint.z) >= 1.1) {
+          break;
+        }
+      }
 
       let mesh: THREE.Group;
       let ringMat: THREE.MeshBasicMaterial;
@@ -393,7 +424,8 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
         ringMat = hazardRingMat;
         radius = 0.28;
       }
-      mesh.position.set(x, ITEM_SPAWN_Y, z);
+      const startY = ITEM_SPAWN_Y + yOffset;
+      mesh.position.set(x, startY, z);
       itemsGroup.add(mesh);
 
       const shadowRing = new THREE.Mesh(ringGeo, ringMat);
@@ -406,7 +438,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
           id: itemIdSeq++,
           kind,
           x,
-          y: ITEM_SPAWN_Y,
+          y: startY,
           z,
           vy: diff.fallSpeed + (Math.random() - 0.5) * 0.4,
           rotSpeed: 1.4 + Math.random() * 1.4,
@@ -416,6 +448,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
         mesh,
         shadowRing,
       });
+      return { x, z };
     };
 
     // Mascot interactive physics & camera orbit state
@@ -707,7 +740,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
 
     const scheduleNext = () => {
       if (disposed) return;
-      if (!visibleRef.current) {
+      if (!visibleRef.current || modeRef.current === 'runner' || modeRef.current === 'dino' || modeRef.current === 'climb') {
         loopRunning = false;
         return;
       }
@@ -728,14 +761,15 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
       const rawDt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
-      // Fully suspend rendering loop while hidden so other tabs stay 100% lightweight
-      if (!visibleRef.current) {
+      // Fully suspend rendering loop while hidden or in 2D/runner modes so CPU/GPU stay light
+      if (!visibleRef.current || modeRef.current === 'runner' || modeRef.current === 'dino' || modeRef.current === 'climb') {
         loopRunning = false;
         return;
       }
 
       const elapsed = now * 0.001;
       const isPlaying = modeRef.current === 'game' && gamePhaseRef.current === 'playing';
+      smellyRig.update(elapsed, modeRef.current === 'interact' && smellyOnRef.current);
 
       // Real-time hitstop decay (camera shake & hit flash continue smoothly!)
       const simDt = hitstopTimer > 0 ? 0 : rawDt;
@@ -872,7 +906,17 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
         const diff = computeDifficulty(gameElapsed);
         spawnTimer -= simDt;
         if (spawnTimer <= 0) {
-          spawnFallingItem();
+          const primaryPos = spawnFallingItem();
+          if (
+            diff.extraChiliMax > 0 &&
+            activeItems.length < 22 &&
+            Math.random() < diff.extraChiliChance
+          ) {
+            const extraCount = 1 + Math.floor(Math.random() * diff.extraChiliMax);
+            for (let k = 0; k < extraCount && activeItems.length < 24; k++) {
+              spawnFallingItem('hazard', primaryPos, 0.55 + k * 0.6);
+            }
+          }
           spawnTimer = diff.spawnInterval;
         }
 
@@ -1065,6 +1109,7 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
 
   const handleFinishChange = (id: PoopFinishId) => {
     setFinishId(id);
+    saveLocal(STORAGE_KEYS.finishId, id);
     controlsRef.current?.applyFinish(id);
   };
 
@@ -1072,19 +1117,27 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
 
   return (
     <section aria-label="Studio & Mini-Game Poop 3D" className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-cocoa-900">
             Studio Poop 3D
           </h2>
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
+            className="sm:hidden w-10 h-10 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-700 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-xl p-1 bg-cream-200/80 border border-cream-300">
+          <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl p-1 bg-cream-200/80 border border-cream-300 gap-1">
             <button
               type="button"
               onClick={() => controlsRef.current?.exitGame()}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 ${
                 mode === 'interact' ? 'bg-cocoa-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
               }`}
             >
@@ -1095,12 +1148,54 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
               type="button"
               data-start="true"
               onClick={() => controlsRef.current?.startGame()}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                mode === 'game' ? 'bg-sage-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
+              className={`px-2.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 ${
+                mode === 'game' ? 'bg-cocoa-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
               }`}
             >
               <Gamepad2 className="w-3.5 h-3.5" />
-              Main Game
+              Tangkap
+            </button>
+            <button
+              type="button"
+              data-tab-runner="true"
+              onClick={() => {
+                setMode('runner');
+                modeRef.current = 'runner';
+              }}
+              className={`px-2.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 ${
+                mode === 'runner' ? 'bg-sage-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
+              }`}
+            >
+              <Footprints className="w-3.5 h-3.5" />
+              Lari Sehat
+            </button>
+            <button
+              type="button"
+              data-tab-dino="true"
+              onClick={() => {
+                setMode('dino');
+                modeRef.current = 'dino';
+              }}
+              className={`px-2.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 ${
+                mode === 'dino' ? 'bg-cocoa-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              Lompat Poop
+            </button>
+            <button
+              type="button"
+              data-tab-climb="true"
+              onClick={() => {
+                setMode('climb');
+                modeRef.current = 'climb';
+              }}
+              className={`px-2.5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 ${
+                mode === 'climb' ? 'bg-sage-600 text-white' : 'text-cocoa-700 hover:text-cocoa-900'
+              }`}
+            >
+              <Mountain className="w-3.5 h-3.5" />
+              Panjat Puncak
             </button>
           </div>
 
@@ -1108,15 +1203,39 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Nyalakan suara' : 'Bisukan suara'}
-            className="w-10 h-10 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-700 flex items-center justify-center cursor-pointer transition-colors"
+            className="hidden sm:flex w-10 h-10 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-700 items-center justify-center cursor-pointer transition-colors shrink-0"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
         </div>
       </div>
 
+      {/* Lari Sehat 3D Endless Runner (mounted only when active so GPU stays light) */}
+      {mode === 'runner' && visible && (
+        <LariSehatScene
+          finishId={finishId}
+          onExitToInteract={() => controlsRef.current?.exitGame()}
+        />
+      )}
+
+      {/* Lompat Poop — warm cream/cocoa Chrome Dino-style 2D runner */}
+      {mode === 'dino' && visible && (
+        <PoopDinoScene
+          finishId={finishId}
+          onExitToInteract={() => controlsRef.current?.exitGame()}
+        />
+      )}
+
+      {/* Panjat Puncak — 2D vertical platformer with energy items & checkpoints */}
+      {mode === 'climb' && visible && (
+        <PoopClimbScene
+          finishId={finishId}
+          onExitToInteract={() => controlsRef.current?.exitGame()}
+        />
+      )}
+
       {/* Full-bleed responsive 3D viewport container (no backdrop-filter over WebGL!) */}
-      <div className="relative w-full h-[540px] sm:h-[600px] lg:h-[640px] rounded-3xl overflow-hidden border border-cream-300 bg-[#EFE5D4] shadow-sm">
+      <div className={mode === 'runner' || mode === 'dino' || mode === 'climb' ? 'hidden' : 'relative w-full h-[540px] sm:h-[600px] lg:h-[640px] rounded-3xl overflow-hidden border border-cream-300 bg-[#EFE5D4] shadow-sm'}>
         <div
           ref={mountRef}
           data-testid="poop-3d-viewport"
@@ -1303,9 +1422,22 @@ export const Poop3DScene: React.FC<Poop3DSceneProps> = ({ visible }) => {
                     <button
                       type="button"
                       onClick={() => controlsRef.current?.triggerJump()}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-sage-600 hover:bg-sage-700 text-white whitespace-nowrap shrink-0 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-sage-600 hover:bg-sage-700 text-white whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1"
                     >
+                      <ArrowUp className="w-3 h-3" />
                       Lompat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSmellyOn((v) => !v)}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 transition-colors ${
+                        smellyOn
+                          ? 'bg-[#5A9A35] text-white'
+                          : 'bg-cream-100 text-cocoa-700 hover:bg-cream-200'
+                      }`}
+                    >
+                      <Bug className="w-3.5 h-3.5" />
+                      Bau & Lalat
                     </button>
                   </div>
 

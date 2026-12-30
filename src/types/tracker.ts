@@ -115,10 +115,63 @@ export interface HeatmapDay {
   isToday: boolean;
 }
 
+export interface WeeklyHealthPoint {
+  label: string;
+  rangeLabel: string;
+  startKey: string;
+  endKey: string;
+  count: number;
+  idealCount: number;
+  hardCount: number;
+  diarrheaCount: number;
+  avgBristol: number | null;
+  avgWater: number | null;
+  redFlagCount: number;
+  statusLabel: string;
+  noteSummary: string;
+}
+
+export interface MedicalRedFlagItem {
+  level: 'tinggi' | 'sedang' | 'rendah';
+  title: string;
+  detail: string;
+}
+
+export interface MedicalAnalyticsSummary {
+  totalRecords: number;
+  totalCheckins: number;
+  count7Days: number;
+  count30Days: number;
+  countYear: number;
+  avgWeekly30Days: number;
+  avgBristolAll: number | null;
+  avgDurationMinutes: number | null;
+  constipationCount: number;
+  constipationPct: number;
+  idealCount: number;
+  idealPct: number;
+  softCount: number;
+  softPct: number;
+  diarrheaCount: number;
+  diarrheaPct: number;
+  avgWaterLiters: number | null;
+  waterGoalLiters: number;
+  overallStatusLabel: string;
+  frequencyEvaluation: string;
+  bristolEvaluation: string;
+  hydrationEvaluation: string;
+  redFlags: MedicalRedFlagItem[];
+  recommendations: string[];
+  weeklyTrend: WeeklyHealthPoint[];
+  disclaimer: string;
+  references: string[];
+}
+
 export type GameMood = 'happy' | 'surprised' | 'wink' | 'dizzy';
 
 export type PoopFinishId = 'cocoa' | 'matcha' | 'caramel' | 'gold';
 
-export type SceneMode = 'interact' | 'game';
+export type SceneMode = 'interact' | 'game' | 'runner' | 'dino' | 'climb';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
+

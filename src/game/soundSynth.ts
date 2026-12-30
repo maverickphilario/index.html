@@ -87,6 +87,31 @@ class SoundSynth {
   public dockTick(): void {
     this.playTone(420, 540, 0.04, 'sine', 0.025);
   }
+
+  public laneSwitch(): void {
+    this.playTone(310, 410, 0.06, 'sine', 0.045);
+  }
+
+  public slide(): void {
+    this.playTone(320, 140, 0.16, 'triangle', 0.065);
+  }
+
+  public coin(): void {
+    const jitter = 0.96 + Math.random() * 0.08;
+    this.playTone(987.77 * jitter, 1318.51 * jitter, 0.1, 'sine', 0.065, 0);
+    this.playTone(1318.51 * jitter, 1567.98 * jitter, 0.12, 'triangle', 0.035, 0.04);
+  }
+
+  public powerup(): void {
+    this.playTone(440, 554.37, 0.11, 'triangle', 0.075, 0);
+    this.playTone(554.37, 659.25, 0.11, 'triangle', 0.075, 0.07);
+    this.playTone(659.25, 880, 0.2, 'sine', 0.08, 0.14);
+  }
+
+  public shieldBreak(): void {
+    this.playTone(660, 260, 0.2, 'triangle', 0.085, 0);
+    this.playTone(520, 180, 0.22, 'sine', 0.065, 0.05);
+  }
 }
 
 export const soundSynth = new SoundSynth();

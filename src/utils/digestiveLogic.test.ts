@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   analyzeAdditionalNote,
   buildHeatmapDays,
+  buildWeeklyHealthTrend,
   combineDateAndTime,
   computeDefaultEndTime,
+  computeMedicalAnalyticsSummary,
   computeReminderState,
   computeSmartFeedback,
   computeStats,
@@ -14,13 +16,14 @@ import {
   formatDurationLabel,
   formatLitersID,
   generateSmartCheckinAnalysis,
+  getColorClinicalAssessment,
   getDateOnlyID,
   getDayNameID,
   getLocalDateKey,
   getTimeRangeID,
   msUntilNextLocalMidnight,
 } from './digestiveLogic';
-import type { BabRecord } from '../types/tracker';
+import type { BabRecord, LifestyleCheckin } from '../types/tracker';
 
 test('Indonesian date and time formatters return readable values without crashing', () => {
   const sample = '2026-12-28T07:25'; // Monday
@@ -218,4 +221,113 @@ test('date rollover helpers and statistics transition cleanly from Dec 31 2026 t
   assert.equal(heatmap2027[heatmap2027.length - 2].dateKey, '2026-12-31');
   assert.equal(heatmap2027[heatmap2027.length - 2].count, 1);
 });
+
+test('buildWeeklyHealthTrend and computeMedicalAnalyticsSummary score ideal weeks and flag red-flag signs', () => {
+  const now = new Date('2026-12-30T12:00');
+  const records: BabRecord[] = [
+    // Current week: 4 ideal Type 4 records
+    {
+      id: 'w0-1',
+      dateTime: '2026-12-30T07:00',
+      timeStart: '07:00',
+      timeEnd: '07:06',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: 'Lancar dan lega',
+      createdAt: '2026-12-30T07:06',
+    },
+    {
+      id: 'w0-2',
+      dateTime: '2026-12-28T07:10',
+      timeStart: '07:10',
+      timeEnd: '07:15',
+      type: 3,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2026-12-28T07:15',
+    },
+    {
+      id: 'w0-3',
+      dateTime: '2026-12-26T08:00',
+      timeStart: '08:00',
+      timeEnd: '08:08',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2026-12-26T08:08',
+    },
+    {
+      id: 'w0-4',
+      dateTime: '2026-12-25T07:30',
+      timeStart: '07:30',
+      timeEnd: '07:35',
+      type: 4,
+      color: 'Cokelat Normal',
+      note: '',
+      createdAt: '2026-12-25T07:35',
+    },
+    // Previous week: red flag color
+    {
+      id: 'w1-1',
+      dateTime: '2026-12-20T09:00',
+      timeStart: '09:00',
+      timeEnd: '09:12',
+      type: 6,
+      color: 'Hitam',
+      note: 'Ada sedikit nyeri perut',
+      createdAt: '2026-12-20T09:12',
+    },
+  ];
+
+  const checkins: LifestyleCheckin[] = [
+    {
+      id: 'c1',
+      foods: ['Salad', 'Buah & sayur'],
+      waterLiters: 2.25,
+      waterDisplay: '2,25 L',
+      exercise: 'Ya',
+      discomfort: 'Tidak ada',
+      score: 92,
+      label: 'Sangat Baik!',
+      summary: 'Bagus',
+      actions: ['Pertahankan'],
+      createdAt: '2026-12-29T18:00',
+    },
+  ];
+
+  assert.equal(getColorClinicalAssessment('Hitam').level, 'redflag');
+  assert.equal(getColorClinicalAssessment('Kemerahan').level, 'redflag');
+  assert.equal(getColorClinicalAssessment('Pucat').level, 'redflag');
+  assert.equal(getColorClinicalAssessment('Cokelat Normal').level, 'normal');
+
+  const trend = buildWeeklyHealthTrend(records, checkins, 8, now);
+  assert.equal(trend.length, 8);
+  assert.equal(trend[7].label, 'Minggu Ini');
+  assert.equal(trend[7].count, 4);
+  assert.equal(trend[7].avgBristol, 3.75);
+  assert.equal(trend[7].statusLabel, 'Normal – Ideal');
+
+  assert.equal(trend[6].redFlagCount, 1);
+  assert.equal(trend[6].statusLabel, 'Perlu Evaluasi Medis');
+  assert.equal(trend[6].avgBristol, 6);
+
+  // Empty week returns null avgBristol rather than fabricated value
+  assert.equal(trend[0].avgBristol, null);
+  assert.equal(trend[0].statusLabel, 'Belum Ada Data');
+
+  const summary = computeMedicalAnalyticsSummary(
+    records,
+    checkins,
+    { name: 'Budi', age: 28, gender: 'Laki-laki', waterGoalLiters: 2 },
+    now
+  );
+  assert.equal(summary.totalRecords, 5);
+  assert.equal(summary.idealCount, 4);
+  assert.equal(summary.diarrheaCount, 1);
+  assert.equal(summary.overallStatusLabel, 'Perlu Evaluasi Medis');
+  assert.ok(summary.redFlags.some((f) => f.level === 'tinggi'));
+  assert.ok(summary.recommendations[0].includes('PRIORITAS MEDIS'));
+  assert.equal(summary.references.length, 3);
+});
+
 

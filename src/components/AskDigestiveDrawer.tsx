@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HelpCircle, RotateCcw, Send, Trash2, X } from 'lucide-react';
+import { STORAGE_KEYS } from '../data/constants';
+import { loadLocal, removeLocal, saveLocal } from '../utils/storage';
 
 interface ChatMessage {
   id: string;
@@ -83,7 +85,18 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
   contextSummary,
   hasRecords,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const saved = loadLocal<ChatMessage[]>(STORAGE_KEYS.askHistory, []);
+    return Array.isArray(saved)
+      ? saved.filter(
+          (m) =>
+            m &&
+            typeof m.id === 'string' &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.text === 'string'
+        )
+      : [];
+  });
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -91,6 +104,12 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
   const lastFailedPromptRef = useRef<string>('');
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      saveLocal(STORAGE_KEYS.askHistory, messages.slice(-40));
+    }
+  }, [messages]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,6 +201,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
 
   const handleClear = () => {
     setMessages([]);
+    removeLocal(STORAGE_KEYS.askHistory);
     setErrorMsg('');
     lastFailedPromptRef.current = '';
   };

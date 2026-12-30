@@ -33,6 +33,15 @@ export function loadLocal<T>(key: string, fallback: T): T {
   return fallback;
 }
 
+export function removeLocal(key: string): void {
+  memoryFallback.delete(key);
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage remove errors
+  }
+}
+
 export function generateId(prefix = 'bab'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -47,19 +56,23 @@ export function hydrateInitialData(): {
     ...DEFAULT_PROFILE,
     ...loadLocal<Partial<UserProfile>>(STORAGE_KEYS.profile, {}),
   };
+  const rawRecords = loadLocal<BabRecord[]>(STORAGE_KEYS.records, []);
+  const rawCheckins = loadLocal<LifestyleCheckin[]>(STORAGE_KEYS.checkins, []);
+  const records = Array.isArray(rawRecords) ? rawRecords : [];
+  const checkins = Array.isArray(rawCheckins) ? rawCheckins : [];
 
   if (!cleared) {
-    saveLocal(STORAGE_KEYS.records, []);
-    saveLocal(STORAGE_KEYS.checkins, []);
+    saveLocal(STORAGE_KEYS.records, records);
+    saveLocal(STORAGE_KEYS.checkins, checkins);
     saveLocal(STORAGE_KEYS.profile, existingProfile);
     saveLocal(STORAGE_KEYS.seeded, true);
     saveLocal(STORAGE_KEYS.clearedV3, true);
-    return { records: [], checkins: [], profile: existingProfile };
+    return { records, checkins, profile: existingProfile };
   }
 
   return {
-    records: loadLocal<BabRecord[]>(STORAGE_KEYS.records, []),
-    checkins: loadLocal<LifestyleCheckin[]>(STORAGE_KEYS.checkins, []),
+    records,
+    checkins,
     profile: existingProfile,
   };
 }

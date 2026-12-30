@@ -6,11 +6,16 @@ import type {
   ExerciseLevel,
   HeatmapDay,
   HistoryFilter,
+  LifestyleCheckin,
+  MedicalAnalyticsSummary,
+  MedicalRedFlagItem,
   NoteAnalysis,
   NoteTag,
   ReminderState,
   SmartFeedback,
   TrackerStats,
+  UserProfile,
+  WeeklyHealthPoint,
 } from '../types/tracker';
 
 function parseDateSafe(input: string): Date | null {
@@ -570,4 +575,466 @@ export function msUntilNextLocalMidnight(now: Date = new Date()): number {
   const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1, 0);
   return Math.max(1000, nextMidnight.getTime() - now.getTime());
 }
+
+export interface ColorClinicalAssessment {
+  level: 'normal' | 'monitor' | 'redflag';
+  label: string;
+  interpretation: string;
+}
+
+export function getColorClinicalAssessment(color: string): ColorClinicalAssessment {
+  const c = (color || '').trim().toLowerCase();
+  if (!c) {
+    return {
+      level: 'normal',
+      label: 'Tidak tercatat',
+      interpretation: 'Warna feses tidak dicatat.',
+    };
+  }
+  if (c.includes('hitam')) {
+    return {
+      level: 'redflag',
+      label: 'Tanda Bahaya (Melena)',
+      interpretation:
+        'Dapat dipengaruhi suplemen zat besi/obat bismut atau perdarahan saluran cerna atas; perlu evaluasi medis bila tanpa pemicu obat.',
+    };
+  }
+  if (c.includes('merah')) {
+    return {
+      level: 'redflag',
+      label: 'Tanda Bahaya (Hematochezia)',
+      interpretation:
+        'Dapat terkait makanan berwarna merah atau perdarahan saluran cerna bawah/hemoroid; periksakan ke dokter bila berulang.',
+    };
+  }
+  if (c.includes('pucat')) {
+    return {
+      level: 'redflag',
+      label: 'Tanda Bahaya (Akolik)',
+      interpretation:
+        'Warna sangat pucat/demput dapat menandakan gangguan aliran empedu atau hati; dianjurkan konsultasi medis.',
+    };
+  }
+  if (c.includes('hijau')) {
+    return {
+      level: 'monitor',
+      label: 'Perlu Pemantauan',
+      interpretation:
+        'Umumnya akibat konsumsi sayuran hijau tinggi atau transit usus lebih cepat sehingga empedu belum terurai sempurna.',
+    };
+  }
+  if (c.includes('cokelat muda')) {
+    return {
+      level: 'normal',
+      label: 'Normal (Variasi Ringan)',
+      interpretation: 'Masih dalam variasi fisiologis normal; pantau bila disertai feses lembek atau berminyak.',
+    };
+  }
+  if (c.includes('cokelat tua')) {
+    return {
+      level: 'normal',
+      label: 'Normal (Cenderung Padat)',
+      interpretation: 'Umumnya normal, dapat menandakan transit usus lebih lambat atau asupan cairan kurang.',
+    };
+  }
+  return {
+    level: 'normal',
+    label: 'Normal',
+    interpretation: 'Warna cokelat normal menunjukkan metabolisme pigmen empedu (sterkobilin) berjalan baik.',
+  };
+}
+
+function getDurationMinutes(startStr: string, endStr: string): number | null {
+  if (!startStr || !endStr) return null;
+  const [sH, sM] = startStr.slice(0, 5).split(':').map(Number);
+  const [eH, eM] = endStr.slice(0, 5).split(':').map(Number);
+  if ([sH, sM, eH, eM].some((n) => Number.isNaN(n))) return null;
+  let diffMins = eH * 60 + eM - (sH * 60 + sM);
+  if (diffMins < 0) diffMins += 24 * 60;
+  if (diffMins > 180) return null;
+  return diffMins;
+}
+
+function hasSevereNoteKeywords(note: string): boolean {
+  return /(darah|berdarah|merah segar|feses hitam|hitam pekat|melena)/.test((note || '').toLowerCase());
+}
+
+function hasDiscomfortNoteKeywords(note: string): boolean {
+  return /(sakit|nyeri|perih|ngilu|kram|melilit|menusuk|mengejan|susah keluar)/.test((note || '').toLowerCase());
+}
+
+function formatShortDayMonth(d: Date): string {
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
+}
+
+function formatWeekRangeLabel(start: Date, end: Date): string {
+  if (start.getFullYear() === end.getFullYear()) {
+    if (start.getMonth() === end.getMonth()) {
+      return `${start.getDate()}–${end.getDate()} ${MONTH_NAMES[end.getMonth()]} ${end.getFullYear()}`;
+    }
+    return `${start.getDate()} ${MONTH_NAMES[start.getMonth()]}–${end.getDate()} ${MONTH_NAMES[end.getMonth()]} ${end.getFullYear()}`;
+  }
+  return `${start.getDate()} ${MONTH_NAMES[start.getMonth()]} ${start.getFullYear()}–${end.getDate()} ${MONTH_NAMES[end.getMonth()]} ${end.getFullYear()}`;
+}
+
+export function classifyBristolWeek(
+  avgBristol: number | null,
+  count: number,
+  hasCheckin: boolean,
+  redFlagCount: number = 0
+): string {
+  if (count === 0 && !hasCheckin) return 'Belum Ada Data';
+  if (redFlagCount > 0) return 'Perlu Evaluasi Medis';
+  if (count === 0) return 'Hanya Check-in';
+  if (avgBristol !== null) {
+    if (avgBristol <= 2.4) return 'Cenderung Sembelit';
+    if (avgBristol >= 5.5) return 'Cenderung Diare';
+    if (avgBristol > 4.4) return 'Agak Lunak';
+  }
+  if (count < 3) return 'Frekuensi Rendah';
+  if (count > 21) return 'Frekuensi Tinggi';
+  return 'Normal – Ideal';
+}
+
+/**
+ * Membangun tren mingguan Skala Bristol (default 8 minggu terakhir)
+ * berbasis skala Bristol (Lewis & Heaton, 1997), rentang frekuensi umum (3x/mgg–3x/hari),
+ * deteksi tanda bahaya warna/catatan, serta rata-rata hidrasi harian.
+ */
+export function buildWeeklyHealthTrend(
+  records: BabRecord[],
+  checkins: LifestyleCheckin[] = [],
+  weeks: number = 8,
+  now: Date = new Date()
+): WeeklyHealthPoint[] {
+  const safeWeeks = Math.max(1, Math.min(24, Math.floor(weeks)));
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+
+  const result: WeeklyHealthPoint[] = [];
+
+  for (let i = safeWeeks - 1; i >= 0; i--) {
+    const weekEnd = new Date(endOfToday);
+    weekEnd.setDate(endOfToday.getDate() - i * 7);
+
+    const weekStart = new Date(startOfToday);
+    weekStart.setDate(startOfToday.getDate() - i * 7 - 6);
+
+    const wRecords = records.filter((r) => {
+      const d = parseDateSafe(r.dateTime);
+      return d !== null && d >= weekStart && d <= weekEnd;
+    });
+
+    const wCheckins = checkins.filter((c) => {
+      const d = parseDateSafe(c.createdAt);
+      return d !== null && d >= weekStart && d <= weekEnd;
+    });
+
+    const count = wRecords.length;
+    const idealCount = wRecords.filter((r) => Number(r.type) === 3 || Number(r.type) === 4).length;
+    const hardCount = wRecords.filter((r) => Number(r.type) <= 2).length;
+    const diarrheaCount = wRecords.filter((r) => Number(r.type) >= 6).length;
+
+    const avgBristol =
+      count > 0
+        ? Number((wRecords.reduce((sum, r) => sum + Number(r.type || 4), 0) / count).toFixed(2))
+        : null;
+
+    const avgWater =
+      wCheckins.length > 0
+        ? Number(
+            (wCheckins.reduce((sum, c) => sum + Number(c.waterLiters || 0), 0) / wCheckins.length).toFixed(2)
+          )
+        : null;
+
+    let redFlagCount = 0;
+    let discomfortCount = 0;
+    for (const r of wRecords) {
+      const colorInfo = getColorClinicalAssessment(r.color);
+      if (colorInfo.level === 'redflag' || hasSevereNoteKeywords(r.note)) {
+        redFlagCount++;
+      } else if (hasDiscomfortNoteKeywords(r.note)) {
+        discomfortCount++;
+      }
+    }
+
+    const notes: string[] = [];
+    if (count > 0 || wCheckins.length > 0) {
+      if (redFlagCount > 0) {
+        notes.push(`Terdeteksi ${redFlagCount} sinyal warna/catatan berisiko`);
+      }
+      if (count === 0) {
+        notes.push('Belum ada catatan BAB minggu ini (hanya check-in gaya hidup)');
+      } else if (count < 3) {
+        notes.push('Frekuensi di bawah rentang umum (<3×/minggu)');
+      } else if (count > 21) {
+        notes.push('Frekuensi tinggi (>3×/hari)');
+      }
+      if (hardCount > 0 && hardCount >= Math.ceil(count / 2)) {
+        notes.push('Dominan tekstur keras (Tipe 1–2)');
+      } else if (diarrheaCount > 0 && diarrheaCount >= Math.ceil(count / 2)) {
+        notes.push('Dominan tekstur lembek/cair (Tipe 6–7)');
+      } else if (idealCount > 0 && idealCount === count) {
+        notes.push('Seluruh catatan berada pada Tipe 3–4 (Normal–Ideal)');
+      }
+      if (discomfortCount > 0 && redFlagCount === 0) {
+        notes.push(`Ada ${discomfortCount} catatan nyeri/mengejan`);
+      }
+      if (notes.length === 0) {
+        notes.push('Pola pencernaan stabil dan cukup teratur');
+      }
+    } else {
+      notes.push('Tidak ada catatan BAB atau check-in');
+    }
+
+    result.push({
+      label: i === 0 ? 'Minggu Ini' : formatShortDayMonth(weekStart),
+      rangeLabel: formatWeekRangeLabel(weekStart, weekEnd),
+      startKey: getLocalDateKey(weekStart),
+      endKey: getLocalDateKey(weekEnd),
+      count,
+      idealCount,
+      hardCount,
+      diarrheaCount,
+      avgBristol,
+      avgWater,
+      redFlagCount,
+      statusLabel: classifyBristolWeek(avgBristol, count, wCheckins.length > 0, redFlagCount),
+      noteSummary: notes.join('; '),
+    });
+  }
+
+  return result;
+}
+
+export function computeMedicalAnalyticsSummary(
+  records: BabRecord[],
+  checkins: LifestyleCheckin[],
+  profile: UserProfile,
+  now: Date = new Date()
+): MedicalAnalyticsSummary {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const start7Days = new Date(startOfToday);
+  start7Days.setDate(startOfToday.getDate() - 6);
+  const start30Days = new Date(startOfToday);
+  start30Days.setDate(startOfToday.getDate() - 29);
+
+  const totalRecords = records.length;
+  const totalCheckins = checkins.length;
+  let count7Days = 0;
+  let count30Days = 0;
+  let countYear = 0;
+  let bristolSum = 0;
+  let bristolN = 0;
+  let durSum = 0;
+  let durN = 0;
+
+  let constipationCount = 0;
+  let idealCount = 0;
+  let softCount = 0;
+  let diarrheaCount = 0;
+
+  const colorFlags: Record<string, number> = {};
+  let severeNoteCount = 0;
+  let discomfortNoteCount = 0;
+
+  for (const r of records) {
+    const d = parseDateSafe(r.dateTime);
+    if (d) {
+      if (d >= start7Days) count7Days++;
+      if (d >= start30Days) count30Days++;
+      if (d.getFullYear() === now.getFullYear()) countYear++;
+    }
+    const t = Number(r.type);
+    if (t >= 1 && t <= 7) {
+      bristolSum += t;
+      bristolN++;
+      if (t <= 2) constipationCount++;
+      else if (t <= 4) idealCount++;
+      else if (t === 5) softCount++;
+      else diarrheaCount++;
+    }
+
+    const dur = getDurationMinutes(r.timeStart, r.timeEnd);
+    if (dur !== null) {
+      durSum += dur;
+      durN++;
+    }
+
+    const colorAssess = getColorClinicalAssessment(r.color);
+    if (colorAssess.level === 'redflag') {
+      colorFlags[r.color] = (colorFlags[r.color] || 0) + 1;
+    }
+    if (hasSevereNoteKeywords(r.note)) severeNoteCount++;
+    if (hasDiscomfortNoteKeywords(r.note)) discomfortNoteCount++;
+  }
+
+  const pct = (n: number) => (totalRecords > 0 ? Number(((n / totalRecords) * 100).toFixed(1)) : 0);
+  const avgWeekly30Days = Number(((count30Days / 30) * 7).toFixed(1));
+  const avgBristolAll = bristolN > 0 ? Number((bristolSum / bristolN).toFixed(2)) : null;
+  const avgDurationMinutes = durN > 0 ? Number((durSum / durN).toFixed(1)) : null;
+
+  const avgWaterLiters =
+    totalCheckins > 0
+      ? Number((checkins.reduce((s, c) => s + Number(c.waterLiters || 0), 0) / totalCheckins).toFixed(2))
+      : null;
+
+  const weeklyTrend = buildWeeklyHealthTrend(records, checkins, 8, now);
+  const hasHighRedFlag = Object.keys(colorFlags).length > 0 || severeNoteCount > 0;
+
+  let overallStatusLabel = 'Belum Ada Data';
+  if (totalRecords > 0) {
+    if (hasHighRedFlag) {
+      overallStatusLabel = 'Perlu Evaluasi Medis';
+    } else if (avgBristolAll !== null && avgBristolAll <= 2.4) {
+      overallStatusLabel = 'Cenderung Sembelit';
+    } else if (avgBristolAll !== null && avgBristolAll >= 5.5) {
+      overallStatusLabel = 'Cenderung Diare';
+    } else if (avgBristolAll !== null && avgBristolAll > 4.4) {
+      overallStatusLabel = 'Agak Lunak';
+    } else if (avgWeekly30Days < 3 || avgWeekly30Days > 21) {
+      overallStatusLabel = 'Perlu Pemantauan';
+    } else {
+      overallStatusLabel = 'Normal – Ideal';
+    }
+  } else if (totalCheckins > 0) {
+    overallStatusLabel = 'Hanya Check-in';
+  }
+
+  // Evaluations
+  let frequencyEvaluation = 'Belum terdapat data yang cukup untuk mengevaluasi frekuensi BAB.';
+  if (totalRecords > 0) {
+    if (avgWeekly30Days < 3) {
+      frequencyEvaluation = `Rata-rata 30 hari terakhir (${avgWeekly30Days}×/minggu) di bawah rentang referensi umum (≥3×/minggu). Waspadai pola konstipasi apabila disertai feses keras atau mengejan.`;
+    } else if (avgWeekly30Days > 21) {
+      frequencyEvaluation = `Rata-rata 30 hari terakhir (${avgWeekly30Days}×/minggu) melebihi batas atas umum (>3×/hari). Pantau tanda dehidrasi dan konsistensi feses.`;
+    } else {
+      frequencyEvaluation = `Rata-rata 30 hari terakhir (${avgWeekly30Days}×/minggu) berada dalam rentang fisiologis normal (3×/minggu s.d. 3×/hari).`;
+    }
+  }
+
+  let bristolEvaluation = 'Belum terdapat data skala Bristol untuk dianalisis.';
+  if (avgBristolAll !== null) {
+    if (avgBristolAll <= 2.4) {
+      bristolEvaluation = `Rata-rata Skala Bristol (${avgBristolAll}) cenderung padat/keras (spektrum sembelit). Menunjukkan waktu transit kolon yang lebih lambat.`;
+    } else if (avgBristolAll <= 4.4) {
+      bristolEvaluation = `Rata-rata Skala Bristol (${avgBristolAll}) berada pada rentang Normal–Ideal (Tipe 3–4). Bentuk dan konsistensi feses tergolong sehat.`;
+    } else if (avgBristolAll < 5.5) {
+      bristolEvaluation = `Rata-rata Skala Bristol (${avgBristolAll}) cenderung agak lunak (Tipe 5). Pastikan asupan serat larut cukup untuk membentuk massa feses.`;
+    } else {
+      bristolEvaluation = `Rata-rata Skala Bristol (${avgBristolAll}) berada pada spektrum lembek/cair (diare). Perlu perhatian ekstra terhadap cairan dan elektrolit.`;
+    }
+  }
+
+  const waterGoalLiters = Number(profile.waterGoalLiters) || 2.0;
+  let hydrationEvaluation = `Belum ada catatan check-in cairan (target harian ${formatLitersID(waterGoalLiters)}).`;
+  if (avgWaterLiters !== null) {
+    if (avgWaterLiters >= waterGoalLiters) {
+      hydrationEvaluation = `Rata-rata asupan air (${formatLitersID(avgWaterLiters)}/check-in) sudah memenuhi target harian (${formatLitersID(waterGoalLiters)}).`;
+    } else {
+      const gap = Math.max(0.1, Number((waterGoalLiters - avgWaterLiters).toFixed(2)));
+      hydrationEvaluation = `Rata-rata asupan air (${formatLitersID(avgWaterLiters)}/check-in) masih kurang sekitar ${formatLitersID(gap)} dari target harian (${formatLitersID(waterGoalLiters)}).`;
+    }
+  }
+
+  const redFlags: MedicalRedFlagItem[] = [];
+  Object.entries(colorFlags).forEach(([colorName, count]) => {
+    const assess = getColorClinicalAssessment(colorName);
+    redFlags.push({
+      level: 'tinggi',
+      title: `Warna Feses ${colorName} (${count}×)`,
+      detail: assess.interpretation,
+    });
+  });
+
+  if (severeNoteCount > 0) {
+    redFlags.push({
+      level: 'tinggi',
+      title: `Indikasi Darah/Melena pada Catatan (${severeNoteCount}×)`,
+      detail: 'Ditemukan kata kunci terkait darah atau feses hitam pekat. Dianjurkan pemeriksaan langsung oleh dokter.',
+    });
+  }
+
+  if (totalRecords >= 3 && pct(constipationCount) >= 50) {
+    redFlags.push({
+      level: 'sedang',
+      title: `Proporsi Sembelit Tinggi (${pct(constipationCount)}%)`,
+      detail: 'Separuh atau lebih catatan berada pada Tipe Bristol 1–2. Evaluasi serat, cairan, serta kebiasaan menahan BAB.',
+    });
+  }
+
+  if (totalRecords >= 3 && pct(diarrheaCount) >= 35) {
+    redFlags.push({
+      level: 'sedang',
+      title: `Proporsi Diare Meningkat (${pct(diarrheaCount)}%)`,
+      detail: 'Terdapat catatan berulang pada Tipe Bristol 6–7. Waspadai dehidrasi, terutama bila berlangsung >3 hari atau disertai demam.',
+    });
+  }
+
+  if (discomfortNoteCount > 0) {
+    redFlags.push({
+      level: 'rendah',
+      title: `Keluhan Nyeri / Mengejan (${discomfortNoteCount}×)`,
+      detail: 'Tercatat rasa sakit, kram, atau mengejan. Pantau durasi, pemicu makanan, serta hindari duduk di toilet terlalu lama (>10 menit).',
+    });
+  }
+
+  const recommendations: string[] = [
+    `Pertahankan asupan cairan minimal ${formatLitersID(Math.max(2, waterGoalLiters))}/hari (atau lebih saat aktivitas berat/cuaca panas/diare).`,
+    'Penuhi kebutuhan serat harian sekitar 25–30 gram dari sayur, buah segar (pepaya, pisang matang, pir), kacang-kacangan, atau biji-bijian utuh secara bertahap.',
+    'Lakukan aktivitas fisik aerobik ringan–sedang minimal 150 menit/minggu (mis. jalan kaki 20–30 menit/hari) untuk merangsang peristaltik usus.',
+    'Hindari kebiasaan menahan BAB dan batasi waktu duduk di toilet (<10 menit) guna menurunkan risiko mengejan berlebihan dan hemoroid.',
+  ];
+
+  if (redFlags.some((f) => f.level === 'tinggi')) {
+    recommendations.unshift(
+      'PRIORITAS MEDIS: Ditemukan tanda bahaya (warna feses hitam/merah/pucat atau catatan darah). Segera konsultasikan ke dokter atau fasilitas kesehatan terdekat.'
+    );
+  } else if (avgBristolAll !== null && avgBristolAll <= 2.4) {
+    recommendations.push(
+      'Pertimbangkan posisi jongkok ergonomis (penyangga kaki kecil di bawah telapak kaki) saat BAB untuk meluruskan sudut anorektal.'
+    );
+  } else if (avgBristolAll !== null && avgBristolAll >= 5.5) {
+    recommendations.push(
+      'Selama feses lembek/cair, utamakan makanan rendah iritasi, konsumsi oralit bila diperlukan untuk mengganti elektrolit, dan hindari makanan pedas/berlemak tinggi.'
+    );
+  }
+
+  return {
+    totalRecords,
+    totalCheckins,
+    count7Days,
+    count30Days,
+    countYear,
+    avgWeekly30Days,
+    avgBristolAll,
+    avgDurationMinutes,
+    constipationCount,
+    constipationPct: pct(constipationCount),
+    idealCount,
+    idealPct: pct(idealCount),
+    softCount,
+    softPct: pct(softCount),
+    diarrheaCount,
+    diarrheaPct: pct(diarrheaCount),
+    avgWaterLiters,
+    waterGoalLiters,
+    overallStatusLabel,
+    frequencyEvaluation,
+    bristolEvaluation,
+    hydrationEvaluation,
+    redFlags,
+    recommendations,
+    weeklyTrend,
+    disclaimer:
+      'Laporan ini merupakan ringkasan pencatatan mandiri (self-monitoring) untuk mendukung pemantauan kebiasaan pencernaan dan diskusi dengan tenaga kesehatan. Dokumen ini BUKAN merupakan alat diagnosis medis resmi. Apabila Anda mengalami nyeri perut berat, demam, penurunan berat badan tanpa sebab, darah pada feses, atau gejala berlangsung lebih dari 2 minggu, segera konsultasikan kepada dokter.',
+    references: [
+      'Lewis, S. J., & Heaton, K. W. (1997). Stool form scale as a useful guide to intestinal transit time. Scandinavian Journal of Gastroenterology, 32(9), 920–924. (Bristol Stool Form Scale).',
+      'Lacy, B. E., et al. (2016). Bowel Disorders. Gastroenterology, 150(6), 1393–1407. (Acuan umum frekuensi BAB Rome IV: 3×/minggu hingga 3×/hari).',
+      'World Health Organization (WHO) & Kementerian Kesehatan RI — Pedoman umum kebutuhan serat (25–30 g/hari), hidrasi cairan (~2 L/hari dewasa), serta pengenalan tanda bahaya saluran cerna.',
+    ],
+  };
+}
+
+
 

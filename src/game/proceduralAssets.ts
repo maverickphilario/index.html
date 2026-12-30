@@ -693,11 +693,118 @@ export function createSanctuaryEnvironment(
   rolls.rotation.y = -0.55;
   env.add(rolls);
 
-  // Prop 3: Ceramic Soap Dispenser & Wooden Tray (far-right accent)
+  // Prop 3: Ceramic Soap Dispenser & Wooden Tray (back-left accent)
   const soap = createSoapDispenser(textures, enableShadows);
   soap.position.set(-2.15, -0.02, -2.35);
   soap.rotation.y = 0.45;
   env.add(soap);
+
+  // Prop 4: Back-stage warm walnut decorative arch with sage leaf vines & tiny warm glowing orbs
+  const backArch = new THREE.Group();
+  const archWoodMat = new THREE.MeshStandardMaterial({
+    color: 0xc2a27d,
+    map: textures.woodAlbedo,
+    roughness: 0.65,
+    metalness: 0.04,
+  });
+  const archCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-3.05, -0.02, -2.1),
+    new THREE.Vector3(-2.65, 2.35, -2.55),
+    new THREE.Vector3(-1.35, 3.45, -2.75),
+    new THREE.Vector3(0.0, 3.68, -2.8),
+    new THREE.Vector3(1.35, 3.45, -2.75),
+    new THREE.Vector3(2.65, 2.35, -2.55),
+    new THREE.Vector3(3.05, -0.02, -2.1),
+  ]);
+  const archMesh = new THREE.Mesh(new THREE.TubeGeometry(archCurve, 36, 0.1, 10, false), archWoodMat);
+  archMesh.castShadow = enableShadows;
+  backArch.add(archMesh);
+
+  const vineLeafMat = new THREE.MeshStandardMaterial({ color: 0x6ea06c, roughness: 0.78 });
+  const orbMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+  for (let i = 0; i < 11; i++) {
+    const t = 0.1 + (i / 10) * 0.8;
+    const pt = archCurve.getPoint(t);
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.18 + (i % 2) * 0.05, 8, 6), vineLeafMat);
+    leaf.scale.set(1.35, 0.55, 0.85);
+    leaf.position.set(pt.x, pt.y + (i % 2 === 0 ? 0.1 : -0.1), pt.z + 0.06);
+    leaf.rotation.z = (i - 5) * 0.25;
+    backArch.add(leaf);
+    if (i % 2 === 1) {
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), orbMat);
+      bulb.position.set(pt.x, pt.y - 0.18, pt.z + 0.1);
+      backArch.add(bulb);
+    }
+  }
+  env.add(backArch);
+
+  // Prop 5: Ironic mini scented candle jar (front-right outer rim) + decorative smooth river pebbles
+  const candleGroup = new THREE.Group();
+  const jar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.22, 0.34, 18),
+    new THREE.MeshPhysicalMaterial({ color: 0xfff7ec, roughness: 0.25, clearcoat: 0.6 })
+  );
+  jar.position.y = 0.17;
+  jar.castShadow = enableShadows;
+  candleGroup.add(jar);
+  const label = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.245, 0.245, 0.14, 18, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0x7da47c, roughness: 0.82 })
+  );
+  label.position.y = 0.16;
+  candleGroup.add(label);
+  const flame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.055, 0.15, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffb84d })
+  );
+  flame.position.y = 0.41;
+  candleGroup.add(flame);
+  candleGroup.position.set(2.25, -0.01, -2.08);
+  env.add(candleGroup);
+
+  const pebbleColors = [0xd6c3a8, 0xb9aa96, 0x9cb398, 0xc7a382];
+  const pebbleCoords: Array<[number, number, number]> = [
+    [-2.85, 0.04, 0.72],
+    [-2.58, 0.03, 1.05],
+    [2.82, 0.04, 0.55],
+    [2.48, 0.03, 0.96],
+    [-2.96, 0.03, -0.68],
+    [2.95, 0.03, -0.45],
+  ];
+  pebbleCoords.forEach(([px, py, pz], idx) => {
+    const pebble = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14 + (idx % 3) * 0.04, 10, 8),
+      new THREE.MeshStandardMaterial({ color: pebbleColors[idx % pebbleColors.length], roughness: 0.88 })
+    );
+    pebble.scale.set(1.3, 0.45, 1.05);
+    pebble.position.set(px, py, pz);
+    pebble.receiveShadow = enableShadows;
+    env.add(pebble);
+  });
+
+  // Prop 6: Cute extra flowering sage bush on back-right rim
+  const rightFlower = new THREE.Group();
+  const potSmall = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.22, 0.36, 16),
+    new THREE.MeshStandardMaterial({ color: 0xc27b58, roughness: 0.82 })
+  );
+  potSmall.position.y = 0.18;
+  potSmall.castShadow = enableShadows;
+  rightFlower.add(potSmall);
+  const bush = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.32, 1),
+    new THREE.MeshStandardMaterial({ color: 0x5c915b, roughness: 0.86, flatShading: true })
+  );
+  bush.position.y = 0.5;
+  rightFlower.add(bush);
+  const bloom = new THREE.Mesh(
+    new THREE.SphereGeometry(0.08, 8, 8),
+    new THREE.MeshStandardMaterial({ color: 0xffa6b8, roughness: 0.72 })
+  );
+  bloom.position.set(0.14, 0.7, 0.16);
+  rightFlower.add(bloom);
+  rightFlower.position.set(1.85, -0.02, -2.52);
+  env.add(rightFlower);
 
   return env;
 }
@@ -1095,4 +1202,210 @@ export function createHazardChiliProp(): THREE.Group {
   g.add(stem);
 
   return g;
+}
+
+export interface SmellyAuraRig {
+  root: THREE.Group;
+  update: (elapsed: number, active: boolean) => void;
+}
+
+/**
+ * Hilarious cute-comic "Smelly Poop" aura:
+ * - Wavy translucent lime-green stink ribbons curling upward
+ * - Soft green stink cloud puffs billowing from base & crown
+ * - 4 buzzing cartoon flies with flapping wings orbiting the mascot
+ */
+export function createSmellyAuraAndFlies(): SmellyAuraRig {
+  const root = new THREE.Group();
+
+  // 1. Wavy green stink ribbons
+  const ribbonMatA = new THREE.MeshBasicMaterial({
+    color: 0x76d645,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const ribbonMatB = new THREE.MeshBasicMaterial({
+    color: 0xa2ec68,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+  });
+
+  const ribbons: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number; baseY: number }> = [];
+  const ribbonCoords: Array<[number, number, number]> = [
+    [-0.58, 0.2, 1.32],
+    [0.54, 0.18, 1.42],
+    [-0.18, -0.45, 1.65],
+    [0.24, 0.42, 1.56],
+  ];
+  ribbonCoords.forEach(([rx, rz, baseY], idx) => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.11, 0.26, 0.04),
+      new THREE.Vector3(-0.11, 0.56, -0.04),
+      new THREE.Vector3(0.09, 0.88, 0.02),
+      new THREE.Vector3(-0.04, 1.15, 0),
+    ]);
+    const mesh = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, 18, 0.042, 6, false),
+      idx % 2 === 0 ? ribbonMatA : ribbonMatB
+    );
+    mesh.position.set(rx, baseY, rz);
+    root.add(mesh);
+    ribbons.push({ mesh, baseX: rx, baseZ: rz, phase: idx * 1.55, baseY });
+  });
+
+  // 2. Soft billowing green stink cloud puffs
+  const puffGeo = new THREE.SphereGeometry(0.18, 10, 8);
+  const puffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number; radius: number; angle: number; speed: number }> = [];
+  for (let i = 0; i < 8; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: i % 2 === 0 ? 0x8be055 : 0xb5f286,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(puffGeo, mat);
+    root.add(mesh);
+    puffs.push({
+      mesh,
+      mat,
+      phase: (i / 8) * Math.PI * 2,
+      radius: 0.65 + (i % 3) * 0.24,
+      angle: (i / 8) * Math.PI * 2,
+      speed: 0.45 + (i % 3) * 0.14,
+    });
+  }
+
+  // 3. Soft translucent green stink ground haze ring
+  const hazeRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.86, 1.48, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0x8be055,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  hazeRing.rotation.x = -Math.PI / 2;
+  hazeRing.position.y = 0.025;
+  root.add(hazeRing);
+
+  // 4. Buzzing cartoon flies ("lalat") orbiting playfully around the mascot!
+  const flyBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x22261e,
+    roughness: 0.28,
+    metalness: 0.35,
+  });
+  const flyEyeMat = new THREE.MeshBasicMaterial({ color: 0xe6f7c8 });
+  const flyWingMat = new THREE.MeshBasicMaterial({
+    color: 0xf4ffe3,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+  const flies: Array<{
+    group: THREE.Group;
+    leftWing: THREE.Mesh;
+    rightWing: THREE.Mesh;
+    radiusX: number;
+    radiusZ: number;
+    baseY: number;
+    speed: number;
+    phase: number;
+  }> = [];
+
+  for (let i = 0; i < 4; i++) {
+    const fg = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), flyBodyMat);
+    body.scale.set(0.95, 0.85, 1.35);
+    fg.add(body);
+
+    [-0.032, 0.032].forEach((ex) => {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 6), flyEyeMat);
+      eye.position.set(ex, 0.015, 0.072);
+      fg.add(eye);
+    });
+
+    const wingGeo = new THREE.PlaneGeometry(0.11, 0.065);
+    const leftWing = new THREE.Mesh(wingGeo, flyWingMat);
+    leftWing.position.set(-0.075, 0.04, 0.0);
+    fg.add(leftWing);
+
+    const rightWing = new THREE.Mesh(wingGeo, flyWingMat);
+    rightWing.position.set(0.075, 0.04, 0.0);
+    fg.add(rightWing);
+
+    root.add(fg);
+    flies.push({
+      group: fg,
+      leftWing,
+      rightWing,
+      radiusX: 1.05 + (i % 2) * 0.34,
+      radiusZ: 0.92 + ((i + 1) % 2) * 0.32,
+      baseY: 1.25 + (i % 3) * 0.38,
+      speed: 1.65 + i * 0.38,
+      phase: i * 1.72,
+    });
+  }
+
+  const update = (elapsed: number, active: boolean) => {
+    root.visible = active;
+    if (!active) return;
+
+    // Gentle green haze pulse
+    const hPulse = 0.96 + Math.sin(elapsed * 2.2) * 0.06;
+    hazeRing.scale.setScalar(hPulse);
+
+    // Wavy rising stink lines
+    ribbons.forEach((rb) => {
+      const cycle = (elapsed * 0.55 + rb.phase) % 1;
+      rb.mesh.position.x = rb.baseX + Math.sin(elapsed * 3.1 + rb.phase) * 0.08;
+      rb.mesh.position.y = rb.baseY + cycle * 0.65;
+      rb.mesh.position.z = rb.baseZ + Math.cos(elapsed * 2.4 + rb.phase) * 0.05;
+      rb.mesh.rotation.y = Math.sin(elapsed * 1.9 + rb.phase) * 0.35;
+      const sc = 0.72 + Math.sin(cycle * Math.PI) * 0.42;
+      rb.mesh.scale.setScalar(sc);
+    });
+
+    // Soft rising green puffs
+    puffs.forEach((pf) => {
+      const cycle = (elapsed * pf.speed + pf.phase) % 1;
+      const ang = pf.angle + elapsed * 0.42;
+      pf.mesh.position.set(
+        Math.cos(ang) * (pf.radius + cycle * 0.25),
+        0.55 + cycle * 2.15,
+        Math.sin(ang) * (pf.radius + cycle * 0.2)
+      );
+      const s = 0.45 + Math.sin(cycle * Math.PI) * 0.95;
+      pf.mesh.scale.setScalar(s);
+      pf.mat.opacity = Math.sin(cycle * Math.PI) * 0.4;
+    });
+
+    // Orbiting buzzing flies with crisp wing flaps!
+    flies.forEach((fl) => {
+      const a = elapsed * fl.speed + fl.phase;
+      const x = Math.cos(a) * fl.radiusX;
+      const z = Math.sin(a * 1.3 + fl.phase) * fl.radiusZ;
+      const y = fl.baseY + Math.sin(a * 2.4) * 0.28;
+      fl.group.position.set(x, y, z);
+
+      // Face tangent travel direction
+      const nextA = a + 0.06;
+      const nx = Math.cos(nextA) * fl.radiusX;
+      const nz = Math.sin(nextA * 1.3 + fl.phase) * fl.radiusZ;
+      const ny = fl.baseY + Math.sin(nextA * 2.4) * 0.28;
+      fl.group.lookAt(nx, ny, nz);
+
+      const flap = Math.sin(elapsed * 52 + fl.phase) * 0.75;
+      fl.leftWing.rotation.z = flap;
+      fl.rightWing.rotation.z = -flap;
+    });
+  };
+
+  return { root, update };
 }
