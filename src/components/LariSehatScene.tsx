@@ -7,26 +7,28 @@ import {
   ArrowRight,
   ArrowUp,
   Coins,
+  Flame,
   Heart,
   Magnet,
   Pause,
   Play,
   RotateCcw,
   Shield,
+  ShoppingBag,
 } from 'lucide-react';
 import { POOP_FINISHES, STORAGE_KEYS } from '../data/constants';
 import {
+  BIOME_LABELS,
   CHUNK_COUNT,
   CHUNK_LENGTH,
   DESPAWN_Z,
-  INVULN_DURATION,
-  MAGNET_DURATION,
-  RUNNER_MAX_LIVES,
   SPAWN_Z,
+  TURBO_SPEED_BONUS,
   checkCollectiblePickup,
   checkObstacleCollision,
   clampLane,
   collectiblePoints,
+  computeBiomeAtDistance,
   computeRunnerSpeed,
   generateWave,
   laneToX,
@@ -37,16 +39,31 @@ import {
   type LaneIndex,
   type ObstacleKind,
   type PlayerRunnerState,
+  type RunnerBiome,
 } from '../game/runnerLogic';
 import {
   createCloudGroup,
+  createOutfitAccessory,
   createRunnerCollectibleMesh,
   createRunnerEnvironment,
   createRunnerObstacleMesh,
   createRunnerTextures,
   createSunnySkyDome,
+  createSunsetSkyDome,
+  disposeRunnerEnvironment,
 } from '../game/runnerAssets';
+import {
+  buyOrEquipOutfit,
+  buyUpgrade,
+  computeEffectiveStats,
+  loadRunnerShopState,
+  saveRunnerShopState,
+  type RunnerOutfitId,
+  type RunnerShopState,
+  type RunnerUpgradeId,
+} from '../game/runnerShop';
 import { createHeroMascot, createProceduralTextures } from '../game/proceduralAssets';
+import { LariSehatShopModal } from './LariSehatShopModal';
 import { soundSynth } from '../game/soundSynth';
 import { loadLocal, saveLocal } from '../utils/storage';
 import type { GamePhase, PoopFinishId } from '../types/tracker';
@@ -71,6 +88,8 @@ interface ActiveObstacle {
   lane: LaneIndex;
   x: number;
   z: number;
+  speedZ: number;
+  halfDepth: number;
   hit: boolean;
   mesh: THREE.Group;
 }
@@ -101,20 +120,78 @@ interface BurstParticle {
   colorHex: number;
 }
 
+const BIOME_PALETTES: Record<
+  RunnerBiome,
+  {
+    bg: number;
+    fogNear: number;
+    fogFar: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiInt: number;
+    sunCol: number;
+    sunInt: number;
+    exposure: number;
+  }
+> = {
+  city: {
+    bg: 0xbfe4ff,
+    fogNear: 34,
+    fogFar: 118,
+    hemiSky: 0xcbeaff,
+    hemiGround: 0x5c8c4c,
+    hemiInt: 0.78,
+    sunCol: 0xfff0c8,
+    sunInt: 2.05,
+    exposure: 0.92,
+  },
+  underground: {
+    bg: 0x16202e,
+    fogNear: 20,
+    fogFar: 88,
+    hemiSky: 0xaad8ff,
+    hemiGround: 0x2b3648,
+    hemiInt: 0.78,
+    sunCol: 0x99d9ff,
+    sunInt: 1.15,
+    exposure: 1.08,
+  },
+  sunset: {
+    bg: 0xd98f79,
+    fogNear: 30,
+    fogFar: 118,
+    hemiSky: 0xffb38a,
+    hemiGround: 0x453b59,
+    hemiInt: 0.85,
+    sunCol: 0xffc67d,
+    sunInt: 2.15,
+    exposure: 1.0,
+  },
+};
+
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
 const _pos = new THREE.Vector3();
 const _scl = new THREE.Vector3();
 const _col = new THREE.Color();
+const _targetBg = new THREE.Color();
+const _targetHemiSky = new THREE.Color();
+const _targetHemiGround = new THREE.Color();
+const _targetSun = new THREE.Color();
 
 export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExitToInteract }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const [phase, setPhase] = useState<GamePhase>('title');
+  const [shopOpen, setShopOpen] = useState<boolean>(false);
+  const [shop, setShop] = useState<RunnerShopState>(() => loadRunnerShopState());
+  const [biome, setBiome] = useState<RunnerBiome>('city');
+
   const [score, setScore] = useState<number>(0);
   const [coins, setCoins] = useState<number>(0);
   const [distance, setDistance] = useState<number>(0);
-  const [lives, setLives] = useState<number>(RUNNER_MAX_LIVES);
+  const [lives, setLives] = useState<number>(() => computeEffectiveStats(loadRunnerShopState().upgrades).maxLives);
+  const [maxLives, setMaxLives] = useState<number>(() => computeEffectiveStats(loadRunnerShopState().upgrades).maxLives);
   const [bestScore, setBestScore] = useState<number>(() => loadLocal<number>(STORAGE_KEYS.runnerBest, 0));
   const [runHistory, setRunHistory] = useState<RunnerRunRecord[]>(() => {
     const saved = loadLocal<RunnerRunRecord[]>(STORAGE_KEYS.runnerHistory, []);
@@ -130,15 +207,18 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       : [];
   });
   const [magnetLeft, setMagnetLeft] = useState<number>(0);
+  const [turboLeft, setTurboLeft] = useState<number>(0);
   const [hasShield, setHasShield] = useState<boolean>(false);
   const [bannerMsg, setBannerMsg] = useState<string>('');
 
   const phaseRef = useRef<GamePhase>(phase);
+  const shopRef = useRef<RunnerShopState>(shop);
   const bestScoreRef = useRef<number>(bestScore);
   const runHistoryRef = useRef<RunnerRunRecord[]>(runHistory);
   const bannerTimerRef = useRef<number>(0);
 
   phaseRef.current = phase;
+  shopRef.current = shop;
   bestScoreRef.current = bestScore;
   runHistoryRef.current = runHistory;
 
@@ -150,11 +230,16 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     jump: () => void;
     slide: () => void;
     applyFinish: (id: PoopFinishId) => void;
+    applyOutfit: (id: RunnerOutfitId) => void;
   } | null>(null);
 
   useEffect(() => {
     controlsRef.current?.applyFinish(finishId);
   }, [finishId]);
+
+  useEffect(() => {
+    controlsRef.current?.applyOutfit(shop.equippedOutfit);
+  }, [shop.equippedOutfit]);
 
   useEffect(() => {
     return () => window.clearTimeout(bannerTimerRef.current);
@@ -163,7 +248,37 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
   const flashBanner = (msg: string) => {
     setBannerMsg(msg);
     window.clearTimeout(bannerTimerRef.current);
-    bannerTimerRef.current = window.setTimeout(() => setBannerMsg(''), 1200);
+    bannerTimerRef.current = window.setTimeout(() => setBannerMsg(''), 1400);
+  };
+
+  const commitShop = (next: RunnerShopState) => {
+    shopRef.current = next;
+    setShop(next);
+    saveRunnerShopState(next);
+    const eff = computeEffectiveStats(next.upgrades);
+    setMaxLives(eff.maxLives);
+    if (phaseRef.current !== 'playing') {
+      setLives(eff.maxLives);
+    }
+  };
+
+  const handleSelectOutfit = (id: RunnerOutfitId) => {
+    const res = buyOrEquipOutfit(shopRef.current, id);
+    if (res.status === 'bought') {
+      soundSynth.powerup();
+      commitShop(res.nextState);
+    } else if (res.status === 'equipped') {
+      soundSynth.coin();
+      commitShop(res.nextState);
+    }
+  };
+
+  const handleBuyUpgrade = (id: RunnerUpgradeId) => {
+    const res = buyUpgrade(shopRef.current, id);
+    if (res.status === 'upgraded') {
+      soundSynth.powerup();
+      commitShop(res.nextState);
+    }
   };
 
   useEffect(() => {
@@ -194,7 +309,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    renderer.toneMappingExposure = 0.92;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
@@ -205,9 +320,10 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const fogColor = 0xc8ebff;
-    scene.background = new THREE.Color(fogColor);
-    scene.fog = new THREE.Fog(fogColor, 34, 118);
+    const bgColor = new THREE.Color(BIOME_PALETTES.city.bg);
+    const fog = new THREE.Fog(BIOME_PALETTES.city.bg, BIOME_PALETTES.city.fogNear, BIOME_PALETTES.city.fogFar);
+    scene.background = bgColor;
+    scene.fog = fog;
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -216,15 +332,18 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
 
     const initAspect = width / height;
     const initFov = initAspect < 1 ? Math.min(72, 56 + (1 - initAspect) * 28) : 56;
-    const camera = new THREE.PerspectiveCamera(initFov, initAspect, 0.2, 200);
+    const camera = new THREE.PerspectiveCamera(initFov, initAspect, 0.2, 220);
     camera.position.set(0, 2.25, 5.6);
     camera.lookAt(0, -2.0, -16);
 
-    // Bright daylight sun + cool sky hemisphere bounce
-    const hemiLight = new THREE.HemisphereLight(0xd9f2ff, 0x6ea35d, 0.92);
+    const hemiLight = new THREE.HemisphereLight(
+      BIOME_PALETTES.city.hemiSky,
+      BIOME_PALETTES.city.hemiGround,
+      BIOME_PALETTES.city.hemiInt
+    );
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff4d6, 2.3);
+    const sunLight = new THREE.DirectionalLight(BIOME_PALETTES.city.sunCol, BIOME_PALETTES.city.sunInt);
     sunLight.position.set(16, 26, 12);
     sunLight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
@@ -239,9 +358,12 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     }
     scene.add(sunLight);
 
-    // Sky dome, drifting clouds, sunny neighborhood boulevard chunks, distant hills
-    const skyDome = createSunnySkyDome();
-    scene.add(skyDome);
+    // Sky domes & drifting clouds / hot-air balloons
+    const sunnySkyDome = createSunnySkyDome();
+    scene.add(sunnySkyDome);
+    const sunsetSkyDome = createSunsetSkyDome();
+    sunsetSkyDome.visible = false;
+    scene.add(sunsetSkyDome);
 
     const clouds = createCloudGroup(7711);
     scene.add(clouds);
@@ -249,17 +371,56 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
     const heroTextures = createProceduralTextures(maxAniso);
     const runnerTextures = createRunnerTextures(maxAniso);
-    const { chunks, hills } = createRunnerEnvironment(runnerTextures, !isSoftwareGl);
-    chunks.forEach((c) => scene.add(c));
+    const envSet = createRunnerEnvironment(runnerTextures, !isSoftwareGl);
+    const { cityChunks, undergroundChunks, sunsetChunks, portalArch, hills } = envSet;
+
+    for (let i = 0; i < CHUNK_COUNT; i++) {
+      scene.add(cityChunks[i]);
+      scene.add(undergroundChunks[i]);
+      scene.add(sunsetChunks[i]);
+    }
+    scene.add(portalArch);
     scene.add(hills);
 
-    // Hero mascot (reuses user's porcelain finish!)
+    const slotZ: number[] = Array.from({ length: CHUNK_COUNT }, (_, i) => -i * CHUNK_LENGTH);
+    const slotBiome: RunnerBiome[] = Array.from({ length: CHUNK_COUNT }, () => 'city');
+    let portalActive = false;
+
+    const applySlotBiome = (idx: number, b: RunnerBiome) => {
+      slotBiome[idx] = b;
+      cityChunks[idx].visible = b === 'city';
+      undergroundChunks[idx].visible = b === 'underground';
+      sunsetChunks[idx].visible = b === 'sunset';
+      cityChunks[idx].position.z = slotZ[idx];
+      undergroundChunks[idx].position.z = slotZ[idx];
+      sunsetChunks[idx].position.z = slotZ[idx];
+    };
+
+    // Hero mascot + wearable 3D outfit holder!
     const initFinish = POOP_FINISHES.find((f) => f.id === finishId) || POOP_FINISHES[0];
     const hero = createHeroMascot(heroTextures, initFinish, !isSoftwareGl);
     hero.root.scale.setScalar(0.86);
     scene.add(hero.root);
 
-    // Active shield bubble around hero
+    let outfitGroup: THREE.Group = createOutfitAccessory(shopRef.current.equippedOutfit);
+    hero.bodyGroup.add(outfitGroup);
+
+    const swapOutfit = (id: RunnerOutfitId) => {
+      hero.bodyGroup.remove(outfitGroup);
+      outfitGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          const mat = m.material;
+          if (Array.isArray(mat)) mat.forEach((mm) => mm.dispose());
+          else mat?.dispose();
+        }
+      });
+      outfitGroup = createOutfitAccessory(id);
+      hero.bodyGroup.add(outfitGroup);
+    };
+
+    // Active shield bubble
     const shieldBubble = new THREE.Mesh(
       new THREE.SphereGeometry(1.18, 20, 16),
       new THREE.MeshPhysicalMaterial({
@@ -278,7 +439,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     shieldBubble.visible = false;
     hero.root.add(shieldBubble);
 
-    // Magnet aura ring around hero
+    // Magnet aura ring
     const magnetRing = new THREE.Mesh(
       new THREE.TorusGeometry(1.12, 0.05, 8, 28),
       new THREE.MeshBasicMaterial({ color: 0x52e0f5, transparent: true, opacity: 0.85 })
@@ -288,8 +449,18 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     magnetRing.visible = false;
     hero.root.add(magnetRing);
 
+    // Turbo aura ring (fiery coral-gold rush!)
+    const turboRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.26, 0.08, 10, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.92 })
+    );
+    turboRing.rotation.x = Math.PI / 2;
+    turboRing.position.set(0, 0.82, 0);
+    turboRing.visible = false;
+    hero.root.add(turboRing);
+
     // Instanced burst particles (zero GC allocations during runs)
-    const PARTICLE_COUNT = 56;
+    const PARTICLE_COUNT = 64;
     const particles: BurstParticle[] = Array.from({ length: PARTICLE_COUNT }, () => ({
       active: false,
       life: 0,
@@ -329,9 +500,9 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           p.y = y;
           p.z = z;
           const ang = Math.random() * Math.PI * 2;
-          const spd = 2.0 + Math.random() * 4.2;
+          const spd = 2.0 + Math.random() * 4.5;
           p.vx = Math.cos(ang) * spd;
-          p.vy = 2.6 + Math.random() * 3.8;
+          p.vy = 2.6 + Math.random() * 4.0;
           p.vz = Math.sin(ang) * spd - 2.0;
           p.scale = 0.75 + Math.random() * 0.65;
           p.colorHex = colorHex;
@@ -340,7 +511,6 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       }
     };
 
-    // Active runtime state
     const player: PlayerRunnerState = {
       lane: 1,
       x: 0,
@@ -355,14 +525,17 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     let distMeters = 0;
     let scoreVal = 0;
     let coinVal = 0;
-    let livesVal = RUNNER_MAX_LIVES;
+    let livesVal = computeEffectiveStats(shopRef.current.upgrades).maxLives;
     let magnetTimer = 0;
+    let turboTimer = 0;
     let shieldActive = false;
     let invulnTimer = 0;
     let shakeTimer = 0;
     let nextWaveDist = 18;
     let lastHudSync = 0;
     let titleYaw = 0;
+    let activeBiome: RunnerBiome = 'city';
+    let lastReportedBiome: RunnerBiome = 'city';
 
     const obstacles: ActiveObstacle[] = [];
     const collectibles: ActiveCollectible[] = [];
@@ -379,14 +552,25 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
     };
 
     const spawnWaveAt = (zBase: number) => {
-      const wave = generateWave(distMeters);
+      const lookAheadBiome = computeBiomeAtDistance(distMeters + Math.abs(zBase));
+      const wave = generateWave(distMeters, Math.random, lookAheadBiome);
       for (const ob of wave.obstacles) {
-        const mesh = createRunnerObstacleMesh(ob.kind, runnerTextures, !isSoftwareGl);
+        const mesh = createRunnerObstacleMesh(ob.kind, runnerTextures, !isSoftwareGl, ob.variant);
         const ox = laneToX(ob.lane);
         const oz = zBase + ob.zOffset;
         mesh.position.set(ox, 0, oz);
         scene.add(mesh);
-        obstacles.push({ kind: ob.kind, lane: ob.lane, x: ox, z: oz, hit: false, mesh });
+        const halfDepth = ob.variant === 'metro' ? 2.4 : ob.variant === 'van' ? 1.6 : 0.72;
+        obstacles.push({
+          kind: ob.kind,
+          lane: ob.lane,
+          x: ox,
+          z: oz,
+          speedZ: ob.speedZ || 0,
+          halfDepth,
+          hit: false,
+          mesh,
+        });
       }
       for (const cb of wave.collectibles) {
         const mesh = createRunnerCollectibleMesh(cb.kind);
@@ -418,10 +602,16 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       setDistance(Math.floor(distMeters));
       setLives(livesVal);
       setMagnetLeft(Math.max(0, Number(magnetTimer.toFixed(1))));
+      setTurboLeft(Math.max(0, Number(turboTimer.toFixed(1))));
       setHasShield(shieldActive);
+      if (activeBiome !== lastReportedBiome) {
+        lastReportedBiome = activeBiome;
+        setBiome(activeBiome);
+      }
     };
 
     const resetRun = () => {
+      const eff = computeEffectiveStats(shopRef.current.upgrades);
       clearEntities();
       player.lane = 1;
       player.x = 0;
@@ -434,26 +624,36 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       distMeters = 0;
       scoreVal = 0;
       coinVal = 0;
-      livesVal = RUNNER_MAX_LIVES;
+      livesVal = eff.maxLives;
       magnetTimer = 0;
-      shieldActive = false;
+      turboTimer = 0;
+      shieldActive = eff.startWithShield;
       invulnTimer = 0;
       shakeTimer = 0;
       nextWaveDist = 18;
-      shieldBubble.visible = false;
+      activeBiome = 'city';
+      lastReportedBiome = 'city';
+      setBiome('city');
+      setMaxLives(eff.maxLives);
+      shieldBubble.visible = shieldActive;
       magnetRing.visible = false;
+      turboRing.visible = false;
 
-      // Seed a welcoming first vista wave downrange
+      portalActive = false;
+      portalArch.visible = false;
+
+      for (let i = 0; i < CHUNK_COUNT; i++) {
+        slotZ[i] = -i * CHUNK_LENGTH;
+        applySlotBiome(i, 'city');
+      }
+
       spawnWaveAt(-44);
-      spawnWaveAt(-72);
+      spawnWaveAt(-74);
 
-      chunks.forEach((c, idx) => {
-        c.position.z = -idx * CHUNK_LENGTH;
-      });
-
+      setShopOpen(false);
       phaseRef.current = 'playing';
       setPhase('playing');
-      setBannerMsg('');
+      setBannerMsg(eff.startWithShield ? 'Perisai Awal Siap!' : '');
       syncHud(true);
     };
 
@@ -503,6 +703,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
         const f = POOP_FINISHES.find((p) => p.id === id) || POOP_FINISHES[0];
         hero.applyFinish(f);
       },
+      applyOutfit: swapOutfit,
     };
 
     // Keyboard controls
@@ -643,97 +844,182 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       runTime += dt;
 
       const curPhase = phaseRef.current;
-      const speed = curPhase === 'playing' ? computeRunnerSpeed(distMeters) : curPhase === 'title' ? 5.5 : 0;
+      const eff = computeEffectiveStats(shopRef.current.upgrades);
+      const baseSpeed = curPhase === 'playing' ? computeRunnerSpeed(distMeters) : curPhase === 'title' ? 5.8 : 0;
+      const speed = curPhase === 'playing' && turboTimer > 0 ? baseSpeed + TURBO_SPEED_BONUS : baseSpeed;
 
-      // Scroll sunny neighborhood chunks seamlessly
+      // Scroll biome chunks seamlessly & swap each chunk at horizon when biome shifts!
       if (speed > 0) {
         const dz = speed * dt;
-        const maxBackZ = -(CHUNK_COUNT - 1) * CHUNK_LENGTH;
-        for (const chunk of chunks) {
-          chunk.position.z += dz;
-          if (chunk.position.z > CHUNK_LENGTH) {
-            chunk.position.z += maxBackZ - CHUNK_LENGTH;
+        let minZ = Infinity;
+        for (let i = 0; i < CHUNK_COUNT; i++) {
+          if (slotZ[i] < minZ) minZ = slotZ[i];
+        }
+        for (let i = 0; i < CHUNK_COUNT; i++) {
+          slotZ[i] += dz;
+          if (slotZ[i] > CHUNK_LENGTH) {
+            const newZ = minZ - CHUNK_LENGTH;
+            minZ = newZ;
+            slotZ[i] = newZ;
+
+            if (curPhase === 'playing') {
+              const targetB = computeBiomeAtDistance(distMeters + Math.abs(newZ));
+              if (targetB !== slotBiome[i]) {
+                // Spawn dramatic transition portal arch at entrance of new biome!
+                portalActive = true;
+                portalArch.visible = true;
+                portalArch.position.z = newZ + CHUNK_LENGTH * 0.5;
+              }
+              applySlotBiome(i, targetB);
+            } else {
+              applySlotBiome(i, 'city');
+            }
+          } else {
+            cityChunks[i].position.z = slotZ[i];
+            undergroundChunks[i].position.z = slotZ[i];
+            sunsetChunks[i].position.z = slotZ[i];
           }
         }
-        // Subtle cloud drift
+        if (portalActive) {
+          portalArch.position.z += dz;
+          if (portalArch.position.z > DESPAWN_Z) {
+            portalActive = false;
+            portalArch.visible = false;
+          }
+        }
+
+        // Subtle cloud & balloon drift
         clouds.children.forEach((cl, idx) => {
           cl.position.z += dt * (0.45 + (idx % 3) * 0.18);
-          if (cl.position.z > 20) cl.position.z = -112;
+          if (cl.position.z > 20) cl.position.z = -114;
         });
       }
+
+      // Smoothly interpolate sky / fog / lighting colors toward current biome
+      const pal = BIOME_PALETTES[activeBiome];
+      const lerpC = Math.min(1, dt * 2.2);
+      _targetBg.setHex(pal.bg);
+      _targetHemiSky.setHex(pal.hemiSky);
+      _targetHemiGround.setHex(pal.hemiGround);
+      _targetSun.setHex(pal.sunCol);
+      bgColor.lerp(_targetBg, lerpC);
+      fog.color.copy(bgColor);
+      fog.near += (pal.fogNear - fog.near) * lerpC;
+      fog.far += (pal.fogFar - fog.far) * lerpC;
+      hemiLight.color.lerp(_targetHemiSky, lerpC);
+      hemiLight.groundColor.lerp(_targetHemiGround, lerpC);
+      hemiLight.intensity += (pal.hemiInt - hemiLight.intensity) * lerpC;
+      sunLight.color.lerp(_targetSun, lerpC);
+      sunLight.intensity += (pal.sunInt - sunLight.intensity) * lerpC;
+      renderer.toneMappingExposure += (pal.exposure - renderer.toneMappingExposure) * lerpC;
+
+      sunnySkyDome.visible = activeBiome === 'city';
+      sunsetSkyDome.visible = activeBiome === 'sunset';
+      clouds.visible = activeBiome !== 'underground';
+      hills.visible = activeBiome !== 'underground';
 
       if (curPhase === 'playing') {
         const dz = speed * dt;
         distMeters += dz;
-        scoreVal += dz * 0.45;
+        scoreVal += dz * (turboTimer > 0 ? 0.9 : 0.45);
         nextWaveDist -= dz;
+
+        const nextBiome = computeBiomeAtDistance(distMeters);
+        if (nextBiome !== activeBiome) {
+          activeBiome = nextBiome;
+          soundSynth.powerup();
+          flashBanner(`Masuk ${BIOME_LABELS[nextBiome]}!`);
+          syncHud(true);
+        }
 
         if (nextWaveDist <= 0) {
           nextWaveDist = spawnWaveAt(SPAWN_Z);
         }
 
-        if (magnetTimer > 0) {
-          magnetTimer = Math.max(0, magnetTimer - dt);
+        if (magnetTimer > 0) magnetTimer = Math.max(0, magnetTimer - dt);
+        if (turboTimer > 0) {
+          turboTimer = Math.max(0, turboTimer - dt);
+          if (Math.random() < 0.45) {
+            spawnBurst(player.x + (Math.random() - 0.5) * 0.4, player.y + 0.5, 0.4, 0xfb923c, 1);
+          }
         }
-        if (invulnTimer > 0) {
-          invulnTimer = Math.max(0, invulnTimer - dt);
-        }
-        if (shakeTimer > 0) {
-          shakeTimer = Math.max(0, shakeTimer - dt);
-        }
+        if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - dt);
+        if (shakeTimer > 0) shakeTimer = Math.max(0, shakeTimer - dt);
 
         stepPlayerRunner(player, dt);
 
         // Move & check obstacles
         for (let i = obstacles.length - 1; i >= 0; i--) {
           const ob = obstacles[i];
-          ob.z += dz;
+          ob.z += dz + ob.speedZ * dt;
           ob.mesh.position.z = ob.z;
 
-          if (!ob.hit && invulnTimer <= 0 && checkObstacleCollision(player, ob.kind, ob.x, ob.z)) {
-            ob.hit = true;
-            if (shieldActive) {
-              shieldActive = false;
-              invulnTimer = 0.85;
-              shakeTimer = 0.18;
-              soundSynth.shieldBreak();
-              spawnBurst(player.x, player.y + 0.9, 0, 0x7ef2d4, 16);
-              flashBanner('Perisai Melindungi!');
+          if (!ob.hit && checkObstacleCollision(player, ob.kind, ob.x, ob.z, ob.halfDepth)) {
+            if (turboTimer > 0) {
+              // Turbo rocket smashes straight through obstacles for bonus points!
+              ob.hit = true;
+              scoreVal += 30;
+              shakeTimer = 0.12;
+              soundSynth.coin();
+              spawnBurst(ob.x, 1.1, ob.z, 0xfb923c, 16);
               scene.remove(ob.mesh);
               obstacles.splice(i, 1);
               continue;
             }
-            livesVal = Math.max(0, livesVal - 1);
-            invulnTimer = INVULN_DURATION;
-            shakeTimer = 0.28;
-            soundSynth.hazardHit();
-            spawnBurst(player.x, player.y + 0.9, 0, 0xff5a3c, 16);
-            if (livesVal <= 0) {
-              const finalScore = Math.round(scoreVal);
-              const finalDist = Math.floor(distMeters);
-              if (finalScore > bestScoreRef.current) {
-                bestScoreRef.current = finalScore;
-                setBestScore(finalScore);
-                saveLocal(STORAGE_KEYS.runnerBest, finalScore);
+            if (invulnTimer <= 0) {
+              ob.hit = true;
+              if (shieldActive) {
+                shieldActive = false;
+                invulnTimer = 0.9;
+                shakeTimer = 0.18;
+                soundSynth.shieldBreak();
+                spawnBurst(player.x, player.y + 0.9, 0, 0x7ef2d4, 16);
+                flashBanner('Perisai Melindungi!');
+                scene.remove(ob.mesh);
+                obstacles.splice(i, 1);
+                continue;
               }
-              const entry: RunnerRunRecord = {
-                id: `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                score: finalScore,
-                coins: coinVal,
-                distance: finalDist,
-                playedAt: new Date().toISOString(),
-              };
-              const nextHistory = [entry, ...runHistoryRef.current].slice(0, MAX_RUNNER_HISTORY);
-              runHistoryRef.current = nextHistory;
-              setRunHistory(nextHistory);
-              saveLocal(STORAGE_KEYS.runnerHistory, nextHistory);
-              phaseRef.current = 'gameover';
-              setPhase('gameover');
-              soundSynth.gameOver();
-              syncHud(true);
-            } else {
-              flashBanner('Awas Rintangan!');
-              syncHud(true);
+              livesVal = Math.max(0, livesVal - 1);
+              invulnTimer = eff.invulnDuration;
+              shakeTimer = 0.28;
+              soundSynth.hazardHit();
+              spawnBurst(player.x, player.y + 0.9, 0, 0xff5a3c, 16);
+              if (livesVal <= 0) {
+                const finalScore = Math.round(scoreVal);
+                const finalDist = Math.floor(distMeters);
+                if (finalScore > bestScoreRef.current) {
+                  bestScoreRef.current = finalScore;
+                  setBestScore(finalScore);
+                  saveLocal(STORAGE_KEYS.runnerBest, finalScore);
+                }
+                // Bank collected coins into persistent wallet!
+                const nextShop: RunnerShopState = {
+                  ...shopRef.current,
+                  coins: shopRef.current.coins + coinVal,
+                };
+                shopRef.current = nextShop;
+                setShop(nextShop);
+                saveRunnerShopState(nextShop);
+
+                const entry: RunnerRunRecord = {
+                  id: `run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  score: finalScore,
+                  coins: coinVal,
+                  distance: finalDist,
+                  playedAt: new Date().toISOString(),
+                };
+                const nextHistory = [entry, ...runHistoryRef.current].slice(0, MAX_RUNNER_HISTORY);
+                runHistoryRef.current = nextHistory;
+                setRunHistory(nextHistory);
+                saveLocal(STORAGE_KEYS.runnerHistory, nextHistory);
+                phaseRef.current = 'gameover';
+                setPhase('gameover');
+                soundSynth.gameOver();
+                syncHud(true);
+              } else {
+                flashBanner('Awas Rintangan!');
+                syncHud(true);
+              }
             }
           }
 
@@ -749,13 +1035,14 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           cb.z += dz;
           cb.phase += dt * 3.8;
 
+          const activeMagnet = magnetTimer > 0 || turboTimer > 0;
           if (
-            magnetTimer > 0 &&
+            activeMagnet &&
             (cb.kind === 'coin' || cb.kind === 'water' || cb.kind === 'fiber') &&
-            cb.z > -19 &&
+            cb.z > -eff.magnetPullRange &&
             cb.z < 2.2
           ) {
-            const pull = 1 - Math.exp(-12 * dt);
+            const pull = 1 - Math.exp(-13 * dt);
             cb.x += (player.x - cb.x) * pull;
             cb.y += (player.y + 0.85 - cb.y) * pull;
             cb.z += (0 - cb.z) * pull * 0.35;
@@ -770,9 +1057,10 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
             cb.collected = true;
             scoreVal += collectiblePoints(cb.kind);
             if (cb.kind === 'coin') {
-              coinVal += 1;
+              const bonus = Math.random() < eff.bonusCoinChance ? 2 : 1;
+              coinVal += bonus;
               soundSynth.coin();
-              spawnBurst(cb.x, cb.y, cb.z, 0xffd045, 7);
+              spawnBurst(cb.x, cb.y, cb.z, bonus > 1 ? 0xfde047 : 0xffd045, bonus > 1 ? 10 : 7);
             } else if (cb.kind === 'water') {
               soundSynth.catchWater();
               spawnBurst(cb.x, cb.y, cb.z, 0x38bdf8, 8);
@@ -782,7 +1070,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
               spawnBurst(cb.x, cb.y, cb.z, 0x4ade80, 10);
               flashBanner('Serat +20');
             } else if (cb.kind === 'magnet') {
-              magnetTimer = MAGNET_DURATION;
+              magnetTimer = eff.magnetDuration;
               soundSynth.powerup();
               spawnBurst(cb.x, cb.y, cb.z, 0x22d3ee, 14);
               flashBanner('Magnet Aktif!');
@@ -791,6 +1079,11 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
               soundSynth.powerup();
               spawnBurst(cb.x, cb.y, cb.z, 0x7ef2d4, 14);
               flashBanner('Perisai Yogurt!');
+            } else if (cb.kind === 'turbo') {
+              turboTimer = eff.turboDuration;
+              soundSynth.powerup();
+              spawnBurst(cb.x, cb.y, cb.z, 0xf97316, 18);
+              flashBanner('ROKET TURBO!');
             }
             scene.remove(cb.mesh);
             collectibles.splice(i, 1);
@@ -806,11 +1099,10 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
         // Hero running pose & animations
         const isSliding = player.slideTimer > 0 && !player.isJumping;
         hero.root.position.set(player.x, player.y, 0);
-        // Face forward down the sunny boulevard during active play
         hero.root.rotation.y += (Math.PI - hero.root.rotation.y) * Math.min(1, dt * 12);
         const leanZ = -(laneToX(player.lane) - player.x) * 0.14;
         hero.bodyGroup.rotation.z = leanZ;
-        hero.bodyGroup.rotation.x = isSliding ? 0.35 : player.isJumping ? -0.14 : 0.12;
+        hero.bodyGroup.rotation.x = isSliding ? 0.35 : turboTimer > 0 ? 0.28 : player.isJumping ? -0.14 : 0.12;
 
         const targetScaleY = isSliding ? 0.48 : player.isJumping ? 1.08 : 1 + Math.sin(runTime * 16) * 0.045;
         const targetScaleXZ = isSliding ? 1.24 : player.isJumping ? 0.94 : 1 - Math.sin(runTime * 16) * 0.025;
@@ -820,8 +1112,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           hero.bodyGroup.scale.z + (targetScaleXZ - hero.bodyGroup.scale.z) * 0.25
         );
 
-        // Pumping arms & feet stride
-        const stride = Math.sin(runTime * 18);
+        const stride = Math.sin(runTime * (turboTimer > 0 ? 28 : 18));
         hero.leftFoot.position.z = stride * 0.28;
         hero.rightFoot.position.z = -stride * 0.28;
         hero.leftFoot.position.y = Math.max(0.08, stride * 0.12 + 0.08);
@@ -829,22 +1120,24 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
         hero.leftArm.rotation.x = -stride * 0.65;
         hero.rightArm.rotation.x = stride * 0.65;
 
-        // Blink transparency flash when invulnerable
-        hero.root.visible = invulnTimer <= 0 || Math.floor(invulnTimer * 14) % 2 === 0;
+        hero.root.visible = turboTimer > 0 || invulnTimer <= 0 || Math.floor(invulnTimer * 14) % 2 === 0;
         shieldBubble.visible = shieldActive;
         shieldBubble.rotation.y += dt * 1.4;
         magnetRing.visible = magnetTimer > 0;
-        if (magnetTimer > 0) {
-          magnetRing.scale.setScalar(0.95 + Math.sin(runTime * 10) * 0.08);
+        if (magnetTimer > 0) magnetRing.scale.setScalar(0.95 + Math.sin(runTime * 10) * 0.08);
+        turboRing.visible = turboTimer > 0;
+        if (turboTimer > 0) {
+          turboRing.scale.setScalar(1.0 + Math.sin(runTime * 18) * 0.12);
+          turboRing.rotation.z += dt * 6;
         }
 
-        // Dynamic camera chase responsive to portrait aspect ratio + speed FOV boost & hit shake
+        // Dynamic chase camera with speed/turbo FOV boost & portrait framing
         const isPortrait = camera.aspect < 1;
         const speedNorm = Math.min(1, (speed - 14.5) / 16.5);
         const baseFov = isPortrait ? Math.min(78, 55 + (1 - camera.aspect) * 38) : 55;
-        const targetFov = baseFov + speedNorm * 8.5;
+        const targetFov = baseFov + speedNorm * 8.5 + (turboTimer > 0 ? 7.0 : 0);
         if (Math.abs(camera.fov - targetFov) > 0.08) {
-          camera.fov += (targetFov - camera.fov) * 0.1;
+          camera.fov += (targetFov - camera.fov) * 0.12;
           camera.updateProjectionMatrix();
         }
         const targetCamY = isPortrait ? 4.65 : 4.05;
@@ -853,21 +1146,24 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
         const shakeX = shakeTimer > 0 ? (Math.random() - 0.5) * 0.36 : 0;
         const shakeY = shakeTimer > 0 ? (Math.random() - 0.5) * 0.28 : 0;
         camera.position.x += (player.x * (isPortrait ? 0.42 : 0.52) - camera.position.x) * Math.min(1, dt * 8) + shakeX;
-        camera.position.y += (targetCamY + player.y * 0.42 - (isSliding ? 0.55 : 0) - camera.position.y) * Math.min(1, dt * 8) + shakeY;
+        camera.position.y +=
+          (targetCamY + player.y * 0.42 - (isSliding ? 0.55 : 0) - camera.position.y) * Math.min(1, dt * 8) + shakeY;
         camera.position.z += (targetCamZ - camera.position.z) * Math.min(1, dt * 8);
         camera.lookAt(player.x * 0.28, lookYBase + player.y * 0.22, -18);
 
         syncHud(false);
       } else if (curPhase === 'title') {
-        // Cheerful hero clearly framed in the open center above the compact start card
         titleYaw += dt * 0.8;
         hero.root.position.set(0, Math.abs(Math.sin(runTime * 3.4)) * 0.14, -0.4);
-        hero.root.rotation.y = Math.sin(titleYaw) * 0.28;
+        hero.root.rotation.y = Math.sin(titleYaw) * 0.32;
         hero.bodyGroup.rotation.set(0, 0, 0);
         hero.bodyGroup.scale.set(1, 1 + Math.sin(runTime * 4) * 0.03, 1);
         hero.rightArm.rotation.z = -0.35 + Math.sin(runTime * 7) * 0.3;
         hero.leftArm.rotation.x = 0.2;
         hero.root.visible = true;
+        shieldBubble.visible = false;
+        magnetRing.visible = false;
+        turboRing.visible = false;
         const titleTargetFov = camera.aspect < 1 ? Math.min(72, 56 + (1 - camera.aspect) * 28) : 56;
         if (Math.abs(camera.fov - titleTargetFov) > 0.1) {
           camera.fov += (titleTargetFov - camera.fov) * 0.15;
@@ -911,7 +1207,6 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       else frameId = requestAnimationFrame(tick);
     };
 
-    // Synchronous opening frame positioned cleanly for title view
     hero.root.position.set(0, 0, -0.4);
     hero.root.rotation.y = 0;
     renderer.render(scene, camera);
@@ -929,6 +1224,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       clearEntities();
+      disposeRunnerEnvironment(envSet);
       heroTextures.dispose();
       runnerTextures.dispose();
       envTarget.dispose();
@@ -949,7 +1245,10 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
   }, []);
 
   return (
-    <div className="relative w-full h-[540px] sm:h-[600px] lg:h-[640px] rounded-3xl overflow-hidden border border-sky-200 bg-[#BFE6FF] shadow-sm select-none">
+    <div
+      className="relative w-full h-[540px] sm:h-[600px] lg:h-[640px] rounded-3xl overflow-hidden border border-sky-200 bg-[#BFE6FF] shadow-sm select-none"
+      data-biome={biome}
+    >
       <div
         ref={mountRef}
         data-testid="lari-sehat-viewport"
@@ -957,10 +1256,10 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       />
 
       {/* Top HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 p-4 flex items-start justify-between gap-2 z-10">
+      <div className="pointer-events-none absolute inset-x-0 top-0 p-3.5 sm:p-4 flex items-start justify-between gap-2 z-10">
         <div className="flex flex-wrap items-center gap-2 bg-[#FFFDF9]/95 border border-[#DEC7A3] rounded-2xl px-3.5 py-2 shadow-sm">
-          <div className="flex items-center gap-1" aria-label={`Nyawa ${lives} dari ${RUNNER_MAX_LIVES}`}>
-            {Array.from({ length: RUNNER_MAX_LIVES }).map((_, i) => (
+          <div className="flex items-center gap-1" aria-label={`Nyawa ${lives} dari ${maxLives}`}>
+            {Array.from({ length: maxLives }).map((_, i) => (
               <Heart
                 key={i}
                 className={`w-4 h-4 ${i < lives ? 'fill-rose-500 text-rose-600' : 'fill-cream-200 text-cream-300'}`}
@@ -974,19 +1273,25 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           <span aria-hidden="true" className="text-cocoa-300">·</span>
           <span className="text-xs font-mono tabular-nums font-bold text-amber-700 inline-flex items-center gap-1">
             <Coins className="w-3.5 h-3.5" />
-            {coins}
+            {phase === 'playing' ? coins : shop.coins}
           </span>
           <span aria-hidden="true" className="text-cocoa-300 hidden sm:inline">·</span>
           <span className="text-xs font-mono tabular-nums text-cocoa-600 hidden sm:inline">
             {distance} m
           </span>
           <span aria-hidden="true" className="text-cocoa-300 hidden md:inline">·</span>
-          <span className="text-xs font-mono tabular-nums text-sage-700 font-semibold hidden md:inline">
-            Rekor {bestScore}
+          <span className="text-xs font-semibold text-sky-800 hidden md:inline" data-testid="runner-biome-label">
+            {BIOME_LABELS[biome]}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {turboLeft > 0 && (
+            <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold font-mono tabular-nums shadow-sm">
+              <Flame className="w-3.5 h-3.5" />
+              {turboLeft}s
+            </div>
+          )}
           {magnetLeft > 0 && (
             <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cyan-600 text-white text-xs font-bold font-mono tabular-nums shadow-sm">
               <Magnet className="w-3.5 h-3.5" />
@@ -1012,32 +1317,43 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
         </div>
       </div>
 
-      {/* Transient pickup / shield banner */}
+      {/* Transient pickup / biome / shield banner */}
       {phase === 'playing' && bannerMsg && (
         <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-10 px-3.5 py-1.5 rounded-full bg-cocoa-900/90 text-[#FFFDF9] text-xs font-extrabold tracking-wide shadow-md whitespace-nowrap">
           {bannerMsg}
         </div>
       )}
 
-      {/* Title Overlay — compact bottom card so the waving mascot & sunny boulevard stay fully visible */}
-      {phase === 'title' && (
+      {/* Title Overlay — compact bottom card so the costumed mascot & lively city stay fully visible */}
+      {phase === 'title' && !shopOpen && (
         <div className="pointer-events-none absolute inset-x-0 bottom-3.5 px-4 z-20 flex flex-col items-center">
           <div className="pointer-events-auto w-full max-w-sm rounded-3xl bg-[#FFFDF9]/95 border border-[#DEC7A3] shadow-xl p-4 text-center space-y-2.5">
             <div>
               <h3 className="text-lg font-extrabold text-cocoa-900 leading-tight">Lari Sehat</h3>
               <p className="text-xs text-cocoa-600 mt-0.5">
-                Geser / ← → pindah jalur · ↑ lompat · ↓ merunduk
+                Jelajahi kota, terowongan bawah tanah & jembatan senja!
               </p>
             </div>
-            <button
-              type="button"
-              data-runner-start="true"
-              onClick={() => controlsRef.current?.start()}
-              className="w-full py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <Play className="w-4 h-4 fill-white" />
-              Mulai Lari
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-runner-start="true"
+                onClick={() => controlsRef.current?.start()}
+                className="flex-1 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                Mulai Lari
+              </button>
+              <button
+                type="button"
+                data-runner-shop="true"
+                onClick={() => setShopOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-200 text-amber-900 text-sm font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                Toko
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1048,7 +1364,7 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
           <div className="w-full max-w-xs rounded-3xl bg-[#FFFDF9] border border-[#DEC7A3] p-6 text-center shadow-xl space-y-4">
             <h3 className="text-xl font-extrabold text-cocoa-900">Lari Dijeda</h3>
             <p className="text-xs text-cocoa-600 font-mono tabular-nums">
-              Skor {score} · {distance} m · Rekor {bestScore}
+              Skor {score} · {distance} m · {BIOME_LABELS[biome]}
             </p>
             <div className="flex flex-col gap-2">
               <button
@@ -1078,22 +1394,24 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
       )}
 
       {/* Game Over Overlay */}
-      {phase === 'gameover' && (
+      {phase === 'gameover' && !shopOpen && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#1F3A52]/42 p-4">
-          <div className="w-full max-w-xs rounded-3xl bg-[#FFFDF9] border border-[#DEC7A3] p-6 text-center shadow-xl space-y-4">
+          <div className="w-full max-w-xs rounded-3xl bg-[#FFFDF9] border border-[#DEC7A3] p-5 text-center shadow-xl space-y-3.5">
             <h3 className="text-xl font-extrabold text-cocoa-900">Finish!</h3>
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-2xl bg-cream-100 p-3">
+              <div className="rounded-2xl bg-cream-100 p-2.5">
                 <p className="text-[11px] font-semibold text-cocoa-500">Skor</p>
                 <p className="text-2xl font-extrabold font-mono tabular-nums text-cocoa-900">{score}</p>
               </div>
-              <div className="rounded-2xl bg-sage-100 p-3">
+              <div className="rounded-2xl bg-sage-100 p-2.5">
                 <p className="text-[11px] font-semibold text-sage-700">Rekor</p>
                 <p className="text-2xl font-extrabold font-mono tabular-nums text-sage-700">{bestScore}</p>
               </div>
               <div className="rounded-2xl bg-amber-50 p-2.5">
-                <p className="text-[11px] font-semibold text-amber-800">Koin</p>
-                <p className="text-base font-extrabold font-mono tabular-nums text-amber-900">{coins}</p>
+                <p className="text-[11px] font-semibold text-amber-800">Koin +{coins}</p>
+                <p className="text-base font-extrabold font-mono tabular-nums text-amber-900">
+                  Total {shop.coins}
+                </p>
               </div>
               <div className="rounded-2xl bg-sky-50 p-2.5">
                 <p className="text-[11px] font-semibold text-sky-800">Jarak</p>
@@ -1101,9 +1419,9 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
               </div>
             </div>
             {runHistory.length > 0 && (
-              <div className="rounded-2xl bg-cream-50 border border-cream-200 p-2.5 text-left space-y-1.5">
+              <div className="rounded-2xl bg-cream-50 border border-cream-200 p-2.5 text-left space-y-1">
                 <p className="text-[11px] font-bold text-cocoa-600">Riwayat Terakhir</p>
-                <ul className="space-y-1">
+                <ul className="space-y-0.5">
                   {runHistory.slice(0, 3).map((item) => (
                     <li
                       key={item.id}
@@ -1119,25 +1437,46 @@ export const LariSehatScene: React.FC<LariSehatSceneProps> = ({ finishId, onExit
               </div>
             )}
             <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                data-runner-start="true"
-                onClick={() => controlsRef.current?.start()}
-                className="w-full py-2.5 rounded-xl bg-cocoa-600 hover:bg-cocoa-700 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <RotateCcw className="w-4 h-4" />
-                Lari Lagi
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-runner-start="true"
+                  onClick={() => controlsRef.current?.start()}
+                  className="flex-1 py-2.5 rounded-xl bg-cocoa-600 hover:bg-cocoa-700 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Lari Lagi
+                </button>
+                <button
+                  type="button"
+                  data-runner-shop="true"
+                  onClick={() => setShopOpen(true)}
+                  className="px-3.5 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-200 text-amber-900 text-sm font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  Toko
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={onExitToInteract}
-                className="w-full py-2 rounded-xl text-cocoa-600 hover:bg-cream-100 text-xs font-semibold cursor-pointer"
+                className="w-full py-1.5 rounded-xl text-cocoa-600 hover:bg-cream-100 text-xs font-semibold cursor-pointer"
               >
                 Kembali ke Interaksi
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Shop Modal (Kostum & Kemampuan) */}
+      {shopOpen && (
+        <LariSehatShopModal
+          shop={shop}
+          onSelectOutfit={handleSelectOutfit}
+          onBuyUpgrade={handleBuyUpgrade}
+          onClose={() => setShopOpen(false)}
+        />
       )}
 
       {/* Subtle mobile touch thumb pad during play (desktop uses keyboard/swipe) */}

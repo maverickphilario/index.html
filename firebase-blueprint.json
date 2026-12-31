@@ -1,0 +1,257 @@
+{
+  "entities": {
+    "SyncProfile": {
+      "title": "SyncProfile",
+      "description": "Passwordless cloud-synced digestive health profile keyed by an unguessable sync code.",
+      "type": "object",
+      "properties": {
+        "syncKey": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 22,
+          "pattern": "^CB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$",
+          "description": "High-entropy personal sync code matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Anonymous Firebase Auth UID that created or linked this sync profile."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "User display name or nickname."
+        },
+        "age": {
+          "type": "integer",
+          "description": "User age in years (0 when unset, 1-120 when provided)."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["", "Laki-laki", "Perempuan"],
+          "description": "Optional gender selection."
+        },
+        "waterGoalLiters": {
+          "type": "number",
+          "description": "Daily water intake goal in liters (0.5 to 5.0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sync profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the sync profile was last updated."
+        }
+      },
+      "required": [
+        "syncKey",
+        "ownerId",
+        "name",
+        "age",
+        "gender",
+        "waterGoalLiters",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BabRecord": {
+      "title": "BabRecord",
+      "description": "Single bowel-movement tracker entry aligned with the Bristol Stool Scale.",
+      "type": "object",
+      "properties": {
+        "syncKey": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 22,
+          "pattern": "^CB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$",
+          "description": "Parent sync profile code."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Anonymous Firebase Auth UID of the writer."
+        },
+        "dateTime": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 20,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$",
+          "description": "Local date and time formatted as YYYY-MM-DDTHH:mm."
+        },
+        "timeStart": {
+          "type": "string",
+          "maxLength": 8,
+          "pattern": "^(\\d{2}:\\d{2})?$",
+          "description": "Optional start time formatted as HH:mm."
+        },
+        "timeEnd": {
+          "type": "string",
+          "maxLength": 8,
+          "pattern": "^(\\d{2}:\\d{2})?$",
+          "description": "Optional end time formatted as HH:mm."
+        },
+        "type": {
+          "type": "integer",
+          "description": "Bristol Stool Scale type from 1 to 7."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Observed stool color label."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional user notes."
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "ISO timestamp preserving original local/migrated creation date."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on last write."
+        }
+      },
+      "required": [
+        "syncKey",
+        "ownerId",
+        "dateTime",
+        "timeStart",
+        "timeEnd",
+        "type",
+        "color",
+        "note",
+        "recordedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LifestyleCheckin": {
+      "title": "LifestyleCheckin",
+      "description": "Daily hydration, diet, exercise, and digestive comfort check-in entry.",
+      "type": "object",
+      "properties": {
+        "syncKey": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 22,
+          "pattern": "^CB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$",
+          "description": "Parent sync profile code."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Anonymous Firebase Auth UID of the writer."
+        },
+        "foods": {
+          "type": "array",
+          "description": "Selected food labels (max 20 items)."
+        },
+        "waterLiters": {
+          "type": "number",
+          "description": "Water intake in liters (0 to 15)."
+        },
+        "waterDisplay": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted water intake display label."
+        },
+        "exercise": {
+          "type": "string",
+          "enum": ["Ya", "Sedikit", "Belum"],
+          "description": "Daily exercise level."
+        },
+        "discomfort": {
+          "type": "string",
+          "enum": ["Tidak ada", "Kembung", "Mulas", "Keras saat mengejan"],
+          "description": "Reported digestive discomfort."
+        },
+        "score": {
+          "type": "number",
+          "description": "Internal lifestyle habit score (0 to 100)."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Short qualitative label."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Short summary guidance text."
+        },
+        "actions": {
+          "type": "array",
+          "description": "Recommended follow-up actions (max 10 items)."
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "ISO timestamp preserving original check-in date."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on last write."
+        }
+      },
+      "required": [
+        "syncKey",
+        "ownerId",
+        "foods",
+        "waterLiters",
+        "waterDisplay",
+        "exercise",
+        "discomfort",
+        "score",
+        "label",
+        "summary",
+        "actions",
+        "recordedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/syncProfiles/{syncKey}": {
+      "schema": { "$ref": "#/entities/SyncProfile" },
+      "description": "Passwordless cloud profile accessed via high-entropy syncKey with Anonymous Auth."
+    },
+    "/syncProfiles/{syncKey}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/BabRecord" },
+      "description": "Synced bowel movement records scoped to syncKey."
+    },
+    "/syncProfiles/{syncKey}/checkins/{checkinId}": {
+      "schema": { "$ref": "#/entities/LifestyleCheckin" },
+      "description": "Synced daily lifestyle check-ins scoped to syncKey."
+    }
+  }
+}

@@ -9,6 +9,10 @@ export const STORAGE_KEYS = {
   gameBest: 'catatan_bab_game_best_v2',
   runnerBest: 'catatan_bab_runner_best_v1',
   runnerHistory: 'catatan_bab_runner_history_v1',
+  runnerCoins: 'catatan_bab_runner_coins_v1',
+  runnerOwnedOutfits: 'catatan_bab_runner_outfits_v1',
+  runnerEquippedOutfit: 'catatan_bab_runner_outfit_v1',
+  runnerUpgrades: 'catatan_bab_runner_upgrades_v1',
   dinoBest: 'catatan_bab_dino_best_v1',
   dinoHistory: 'catatan_bab_dino_history_v1',
   climbBest: 'catatan_bab_climb_best_v1',
@@ -17,6 +21,7 @@ export const STORAGE_KEYS = {
   finishId: 'catatan_bab_finish_v1',
   boopCount: 'catatan_bab_boop_count_v2',
   muted: 'catatan_bab_muted_v2',
+  syncKey: 'catatan_bab_sync_key_v1',
 } as const;
 
 export const MONTH_NAMES = [

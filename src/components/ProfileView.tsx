@@ -1,23 +1,38 @@
 import React, { useEffect, useState } from 'react';
+import { Check, Cloud, Copy, Link2, RefreshCw } from 'lucide-react';
 import type { UserProfile } from '../types/tracker';
 
 interface ProfileViewProps {
   profile: UserProfile;
   recordCount: number;
   checkinCount: number;
+  syncKey: string;
+  cloudConnected: boolean;
+  cloudNeedsSetup: boolean;
+  syncBusy: boolean;
   onSaveProfile: (next: UserProfile) => void;
+  onManualSync: () => void;
+  onLinkSyncKey: (rawCode: string) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   recordCount,
   checkinCount,
+  syncKey,
+  cloudConnected,
+  cloudNeedsSetup,
+  syncBusy,
   onSaveProfile,
+  onManualSync,
+  onLinkSyncKey,
 }) => {
   const [name, setName] = useState(profile.name);
   const [age, setAge] = useState(String(profile.age ?? ''));
   const [gender, setGender] = useState<UserProfile['gender']>(profile.gender);
   const [waterGoal, setWaterGoal] = useState(String(profile.waterGoalLiters || 2));
+  const [codeInput, setCodeInput] = useState('');
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setName(profile.name);
@@ -41,6 +56,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     });
   };
 
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(syncKey);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Fallback ignored in restricted clipboard contexts
+    }
+  };
+
+  const handleLinkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!codeInput.trim()) return;
+    onLinkSyncKey(codeInput);
+    setCodeInput('');
+  };
+
   return (
     <section aria-label="Profil Akun" className="space-y-6 animate-panel-enter">
       <div>
@@ -62,6 +94,84 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {recordCount} catatan BAB · {checkinCount} check-in
               </p>
             </div>
+          </div>
+
+          {/* Passwordless Cloud Sync Code Card (No Google, No Password) */}
+          <div className="surface-card rounded-3xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-sage-50 border border-sage-200 text-sage-700 flex items-center justify-center shrink-0">
+                <Cloud className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-base font-extrabold text-cocoa-900">Sinkronisasi Cloud</h2>
+                <p className="text-xs text-cocoa-600 mt-0.5 leading-relaxed">
+                  {cloudConnected
+                    ? 'Profil tersambung otomatis tanpa Google dan tanpa password.'
+                    : cloudNeedsSetup
+                      ? 'Aktifkan login Anonymous di Firebase Console agar sinkron otomatis berjalan.'
+                      : 'Menyambungkan profil ke cloud secara otomatis...'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-cocoa-500">
+                Kode Profil Pribadi
+              </label>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-3 py-2.5 rounded-xl bg-cream-50 border border-cream-300 text-xs font-mono font-bold text-cocoa-900 tracking-wide select-all truncate">
+                  {syncKey}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCode()}
+                  aria-label="Salin kode profil"
+                  className="px-3 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-800 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-sage-700" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? 'Disalin' : 'Salin'}
+                </button>
+              </div>
+              <p className="text-[11px] text-cocoa-500 leading-relaxed">
+                Simpan kode ini untuk memulihkan catatan saat ganti HP, browser, atau domain.
+              </p>
+            </div>
+
+            {cloudConnected && (
+              <button
+                type="button"
+                onClick={onManualSync}
+                disabled={syncBusy}
+                className="w-full py-2.5 px-3 rounded-xl bg-sage-600 hover:bg-sage-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
+                {syncBusy ? 'Menyinkronkan...' : 'Sinkron Sekarang'}
+              </button>
+            )}
+
+            <form onSubmit={handleLinkSubmit} className="pt-3 border-t border-cream-200 space-y-2">
+              <label htmlFor="sync-code-input" className="block text-xs font-bold text-cocoa-800">
+                Punya Kode dari Perangkat Lama?
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="sync-code-input"
+                  type="text"
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value)}
+                  placeholder="CB-XXXX-XXXX-XXXX-XXXX"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-cream-300 bg-cream-50 focus:bg-white focus:border-cocoa-500 text-xs font-mono text-cocoa-900 outline-none uppercase"
+                />
+                <button
+                  type="submit"
+                  disabled={syncBusy || !codeInput.trim()}
+                  className="px-3.5 py-2 rounded-xl bg-cocoa-600 hover:bg-cocoa-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  Sambung
+                </button>
+              </div>
+            </form>
           </div>
         </div>
 

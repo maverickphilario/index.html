@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HelpCircle, Plus } from 'lucide-react';
+import { onAuthStateChanged, signInAnonymously, type User } from 'firebase/auth';
+import { HelpCircle, Plus, UserRound } from 'lucide-react';
 import { STORAGE_KEYS } from './data/constants';
+import { auth } from './firebase';
 import {
   buildHeatmapDays,
   computeReminderState,
@@ -14,6 +16,16 @@ import {
   hydrateInitialData,
   saveLocal,
 } from './utils/storage';
+import {
+  createCloudCheckin,
+  createCloudRecord,
+  deleteCloudRecord,
+  getOrCreateLocalSyncKey,
+  normalizeSyncKey,
+  saveCloudProfile,
+  syncWithCloud,
+  updateCloudRecord,
+} from './utils/cloudSync';
 import type { BabRecord, LifestyleCheckin, TabId, UserProfile } from './types/tracker';
 import { LiquidGlassDock } from './components/LiquidGlassDock';
 import { HomeView } from './components/HomeView';
@@ -49,15 +61,152 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string>('');
   const toastTimerRef = useRef<number>(0);
 
+  // Passwordless Firebase Cloud Sync state (Anonymous Auth + personal syncKey)
+  const [syncKey, setSyncKey] = useState<string>(() => getOrCreateLocalSyncKey());
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [cloudNeedsSetup, setCloudNeedsSetup] = useState<boolean>(false);
+  const [cloudConnected, setCloudConnected] = useState<boolean>(false);
+  const [syncBusy, setSyncBusy] = useState<boolean>(false);
+  const lastSyncedKeyRef = useRef<string | null>(null);
+
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+  const checkinsRef = useRef(checkins);
+  checkinsRef.current = checkins;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const syncKeyRef = useRef(syncKey);
+  syncKeyRef.current = syncKey;
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(''), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(''), 3200);
   }, []);
 
   useEffect(() => {
     return () => window.clearTimeout(toastTimerRef.current);
   }, []);
+
+  const runCloudSync = useCallback(
+    async (
+      user: User,
+      targetKey: string,
+      opts: { isManual?: boolean; allowCreate?: boolean; mergeLocal?: boolean } = {}
+    ) => {
+      const { isManual = false, allowCreate = true, mergeLocal = true } = opts;
+      setSyncBusy(true);
+      try {
+        const result = await syncWithCloud(
+          user.uid,
+          targetKey,
+          recordsRef.current,
+          checkinsRef.current,
+          profileRef.current,
+          { allowCreate, mergeLocal }
+        );
+        if (!allowCreate && !result.foundExisting) {
+          showToast('Kode profil tidak ditemukan di cloud.');
+          return false;
+        }
+        setSyncKey(result.syncKey);
+        setProfile(result.profile);
+        setRecords(result.records);
+        setCheckins(result.checkins);
+        setCloudConnected(true);
+        setCloudNeedsSetup(false);
+        saveLocal(STORAGE_KEYS.syncKey, result.syncKey);
+        saveLocal(STORAGE_KEYS.profile, result.profile);
+        saveLocal(STORAGE_KEYS.records, result.records);
+        saveLocal(STORAGE_KEYS.checkins, result.checkins);
+
+        if (isManual) {
+          showToast(
+            result.uploadedCount > 0
+              ? `Sinkronisasi selesai (${result.uploadedCount} data diunggah).`
+              : 'Data cloud sudah paling baru.'
+          );
+        } else if (!allowCreate && result.foundExisting) {
+          showToast('Profil berhasil disambungkan dari cloud.');
+        } else if (result.uploadedCount > 0) {
+          showToast(`${result.uploadedCount} catatan lokal tersinkron ke cloud.`);
+        }
+        return true;
+      } catch (err) {
+        console.error('Cloud sync failed:', err);
+        setCloudConnected(false);
+        if (isManual || !allowCreate) {
+          showToast('Gagal terhubung ke cloud. Data lokal tetap aman.');
+        }
+        return false;
+      } finally {
+        setSyncBusy(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
+      if (user) {
+        setAuthUser(user);
+        setAuthReady(true);
+        setCloudNeedsSetup(false);
+      } else {
+        setAuthUser(null);
+        setCloudConnected(false);
+        signInAnonymously(auth).catch((err) => {
+          if (!active) return;
+          const code = (err as { code?: string })?.code || '';
+          if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+            setCloudNeedsSetup(true);
+          } else {
+            console.warn('Anonymous auth unavailable:', code);
+          }
+          setAuthReady(true);
+        });
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    if (lastSyncedKeyRef.current === `${authUser.uid}:${syncKey}`) return;
+    lastSyncedKeyRef.current = `${authUser.uid}:${syncKey}`;
+    void runCloudSync(authUser, syncKey, { isManual: false, allowCreate: true, mergeLocal: true });
+  }, [authReady, authUser, syncKey, runCloudSync]);
+
+  const handleLinkSyncKey = useCallback(
+    async (rawCode: string) => {
+      const normalized = normalizeSyncKey(rawCode);
+      if (!normalized) {
+        showToast('Format kode tidak valid. Contoh: CB-ABCD-1234-EFGH-5678');
+        return;
+      }
+      if (!authUser) {
+        showToast(
+          cloudNeedsSetup
+            ? 'Aktifkan login Anonymous di Firebase Console terlebih dahulu.'
+            : 'Sedang menyambungkan ke cloud, coba sebentar lagi.'
+        );
+        return;
+      }
+      lastSyncedKeyRef.current = `${authUser.uid}:${normalized}`;
+      await runCloudSync(authUser, normalized, {
+        isManual: false,
+        allowCreate: false,
+        mergeLocal: true,
+      });
+    },
+    [authUser, cloudNeedsSetup, runCloudSync, showToast]
+  );
 
   const handleTabChange = useCallback((tab: TabId) => {
     if (tab === 'poop3d') setHasOpened3D(true);
@@ -165,6 +314,12 @@ export default function App() {
       setRecords(next);
       saveLocal(STORAGE_KEYS.records, next);
       showToast('Catatan berhasil diperbarui.');
+      if (authUser && cloudConnected) {
+        void updateCloudRecord(syncKeyRef.current, editingId, payload).catch((err) => {
+          console.error('Cloud update failed:', err);
+          showToast('Tersimpan lokal, gagal memperbarui cloud.');
+        });
+      }
     } else {
       const created: BabRecord = {
         id: generateId('bab'),
@@ -175,6 +330,12 @@ export default function App() {
       setRecords(next);
       saveLocal(STORAGE_KEYS.records, next);
       showToast('Catatan BAB berhasil disimpan.');
+      if (authUser && cloudConnected) {
+        void createCloudRecord(syncKeyRef.current, authUser.uid, created).catch((err) => {
+          console.error('Cloud create failed:', err);
+          showToast('Tersimpan lokal, gagal mengunggah ke cloud.');
+        });
+      }
     }
     setFormOpen(false);
     setEditingRecord(null);
@@ -191,6 +352,12 @@ export default function App() {
         saveLocal(STORAGE_KEYS.records, next);
         setPendingConfirm(null);
         showToast('Catatan berhasil dihapus.');
+        if (authUser && cloudConnected) {
+          void deleteCloudRecord(syncKeyRef.current, rec.id).catch((err) => {
+            console.error('Cloud delete failed:', err);
+            showToast('Dihapus lokal, gagal menghapus di cloud.');
+          });
+        }
       },
     });
   };
@@ -204,12 +371,24 @@ export default function App() {
     setCheckins(next);
     saveLocal(STORAGE_KEYS.checkins, next);
     showToast('Analisis gaya hidup tersimpan.');
+    if (authUser && cloudConnected) {
+      void createCloudCheckin(syncKeyRef.current, authUser.uid, created).catch((err) => {
+        console.error('Cloud checkin save failed:', err);
+        showToast('Tersimpan lokal, gagal mengunggah ke cloud.');
+      });
+    }
   };
 
   const handleSaveProfile = (next: UserProfile) => {
     setProfile(next);
     saveLocal(STORAGE_KEYS.profile, next);
     showToast('Profil berhasil disimpan.');
+    if (authUser && cloudConnected) {
+      void saveCloudProfile(syncKeyRef.current, next).catch((err) => {
+        console.error('Cloud profile save failed:', err);
+        showToast('Profil tersimpan lokal, gagal memperbarui cloud.');
+      });
+    }
   };
 
   return (
@@ -233,8 +412,17 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: Smart Ask icon + Primary action */}
+          {/* Zone 2: Account button + Smart Ask icon + Primary action */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleTabChange('profil')}
+              aria-label="Profil & Kode Sinkron"
+              title={cloudConnected ? 'Profil & Sinkron Cloud Aktif' : 'Profil & Kode Sinkron'}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-cream-100 hover:bg-cream-200 border border-cream-300 text-cocoa-700 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <UserRound className="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.2} />
+            </button>
             <button
               type="button"
               onClick={() => setAskOpen(true)}
@@ -308,7 +496,21 @@ export default function App() {
             profile={profile}
             recordCount={records.length}
             checkinCount={checkins.length}
+            syncKey={syncKey}
+            cloudConnected={cloudConnected}
+            cloudNeedsSetup={cloudNeedsSetup}
+            syncBusy={syncBusy}
             onSaveProfile={handleSaveProfile}
+            onManualSync={() => {
+              if (authUser) {
+                void runCloudSync(authUser, syncKeyRef.current, {
+                  isManual: true,
+                  allowCreate: true,
+                  mergeLocal: true,
+                });
+              }
+            }}
+            onLinkSyncKey={(rawCode) => void handleLinkSyncKey(rawCode)}
           />
         )}
 

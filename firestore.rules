@@ -1,0 +1,278 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Security Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSyncKey(key) {
+      return key is string
+        && key.size() == 22
+        && key.matches('^CB-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentProfileExists(syncKey) {
+      return exists(/databases/$(database)/documents/syncProfiles/$(syncKey));
+    }
+
+    function isValidStringList(items, maxSize, maxItemLen) {
+      return items is list
+        && items.size() <= maxSize
+        && (items.size() == 0 || (items[0] is string && items[0].size() <= maxItemLen));
+    }
+
+    // ---- Validation Blueprints (Anti-Update-Gap) ----
+    function isValidSyncProfile(data, syncKey) {
+      return data.keys().hasAll([
+          'syncKey',
+          'ownerId',
+          'name',
+          'age',
+          'gender',
+          'waterGoalLiters',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'syncKey',
+          'ownerId',
+          'name',
+          'age',
+          'gender',
+          'waterGoalLiters',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidSyncKey(data.syncKey)
+        && data.syncKey == syncKey
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() <= 100
+        && data.age is int && data.age >= 0 && data.age <= 120
+        && data.gender is string && data.gender in ['', 'Laki-laki', 'Perempuan']
+        && data.waterGoalLiters is number && data.waterGoalLiters >= 0.5 && data.waterGoalLiters <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBabRecord(data, syncKey) {
+      return data.keys().hasAll([
+          'syncKey',
+          'ownerId',
+          'dateTime',
+          'timeStart',
+          'timeEnd',
+          'type',
+          'color',
+          'note',
+          'recordedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'syncKey',
+          'ownerId',
+          'dateTime',
+          'timeStart',
+          'timeEnd',
+          'type',
+          'color',
+          'note',
+          'recordedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidSyncKey(data.syncKey)
+        && data.syncKey == syncKey
+        && isValidId(data.ownerId)
+        && data.dateTime is string && data.dateTime.size() >= 16 && data.dateTime.size() <= 20
+        && data.dateTime.matches('^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$')
+        && data.timeStart is string && data.timeStart.size() <= 8
+        && data.timeStart.matches('^(\\d{2}:\\d{2})?$')
+        && data.timeEnd is string && data.timeEnd.size() <= 8
+        && data.timeEnd.matches('^(\\d{2}:\\d{2})?$')
+        && data.type is int && data.type >= 1 && data.type <= 7
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 40
+        && data.note is string && data.note.size() <= 1000
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCheckin(data, syncKey) {
+      return data.keys().hasAll([
+          'syncKey',
+          'ownerId',
+          'foods',
+          'waterLiters',
+          'waterDisplay',
+          'exercise',
+          'discomfort',
+          'score',
+          'label',
+          'summary',
+          'actions',
+          'recordedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'syncKey',
+          'ownerId',
+          'foods',
+          'waterLiters',
+          'waterDisplay',
+          'exercise',
+          'discomfort',
+          'score',
+          'label',
+          'summary',
+          'actions',
+          'recordedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidSyncKey(data.syncKey)
+        && data.syncKey == syncKey
+        && isValidId(data.ownerId)
+        && isValidStringList(data.foods, 20, 80)
+        && data.waterLiters is number && data.waterLiters >= 0 && data.waterLiters <= 15
+        && data.waterDisplay is string && data.waterDisplay.size() <= 40
+        && data.exercise is string && data.exercise in ['Ya', 'Sedikit', 'Belum']
+        && data.discomfort is string && data.discomfort in ['Tidak ada', 'Kembung', 'Mulas', 'Keras saat mengejan']
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.summary is string && data.summary.size() <= 600
+        && isValidStringList(data.actions, 10, 300)
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Passwordless Sync Profiles (No listing/enumeration allowed) ----
+    match /syncProfiles/{syncKey} {
+      allow get: if isSignedIn() && isValidSyncKey(syncKey);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidSyncKey(syncKey)
+        && isValidSyncProfile(incoming(), syncKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidSyncKey(syncKey)
+        && isValidSyncProfile(incoming(), syncKey)
+        && incoming().syncKey == existing().syncKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'age',
+          'gender',
+          'waterGoalLiters',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // ---- Synced BAB Records ----
+      match /records/{recordId} {
+        allow get: if isSignedIn() && isValidSyncKey(syncKey) && isValidId(recordId)
+          && existing().syncKey == syncKey;
+        allow list: if isSignedIn() && isValidSyncKey(syncKey)
+          && existing().syncKey == syncKey;
+
+        allow create: if isSignedIn()
+          && isValidSyncKey(syncKey)
+          && isValidId(recordId)
+          && isValidBabRecord(incoming(), syncKey)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentProfileExists(syncKey);
+
+        allow update: if isSignedIn()
+          && isValidSyncKey(syncKey)
+          && isValidId(recordId)
+          && isValidBabRecord(incoming(), syncKey)
+          && incoming().syncKey == existing().syncKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dateTime',
+            'timeStart',
+            'timeEnd',
+            'type',
+            'color',
+            'note',
+            'updatedAt'
+          ])
+          && parentProfileExists(syncKey);
+
+        allow delete: if isSignedIn() && isValidSyncKey(syncKey) && isValidId(recordId)
+          && existing().syncKey == syncKey;
+      }
+
+      // ---- Synced Lifestyle Check-ins ----
+      match /checkins/{checkinId} {
+        allow get: if isSignedIn() && isValidSyncKey(syncKey) && isValidId(checkinId)
+          && existing().syncKey == syncKey;
+        allow list: if isSignedIn() && isValidSyncKey(syncKey)
+          && existing().syncKey == syncKey;
+
+        allow create: if isSignedIn()
+          && isValidSyncKey(syncKey)
+          && isValidId(checkinId)
+          && isValidCheckin(incoming(), syncKey)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentProfileExists(syncKey);
+
+        allow update: if isSignedIn()
+          && isValidSyncKey(syncKey)
+          && isValidId(checkinId)
+          && isValidCheckin(incoming(), syncKey)
+          && incoming().syncKey == existing().syncKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'foods',
+            'waterLiters',
+            'waterDisplay',
+            'exercise',
+            'discomfort',
+            'score',
+            'label',
+            'summary',
+            'actions',
+            'updatedAt'
+          ])
+          && parentProfileExists(syncKey);
+
+        allow delete: if isSignedIn() && isValidSyncKey(syncKey) && isValidId(checkinId)
+          && existing().syncKey == syncKey;
+      }
+    }
+  }
+}

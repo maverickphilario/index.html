@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BASE_RUN_SPEED,
+  BIOME_CYCLE_LENGTH,
   MAX_RUN_SPEED,
   checkCollectiblePickup,
   checkObstacleCollision,
   clampLane,
   collectiblePoints,
+  computeBiomeAtDistance,
   computeRunnerSpeed,
   generateWave,
   laneToX,
@@ -14,6 +16,7 @@ import {
   triggerJump,
   triggerSlide,
   type PlayerRunnerState,
+  type RunnerBiome,
 } from './runnerLogic';
 
 function makePlayer(): PlayerRunnerState {
@@ -90,18 +93,39 @@ test('collectible pickup and scoring behave accurately', () => {
   assert.equal(collectiblePoints('fiber'), 20);
   assert.equal(collectiblePoints('magnet'), 25);
   assert.equal(collectiblePoints('shield'), 25);
+  assert.equal(collectiblePoints('turbo'), 40);
 });
 
-test('generateWave always leaves at least one open passable lane across 200 seeds', () => {
+test('computeBiomeAtDistance cycles through city, underground, and sunset', () => {
+  assert.equal(computeBiomeAtDistance(0), 'city');
+  assert.equal(computeBiomeAtDistance(120), 'city');
+  assert.equal(computeBiomeAtDistance(170), 'underground');
+  assert.equal(computeBiomeAtDistance(300), 'underground');
+  assert.equal(computeBiomeAtDistance(320), 'sunset');
+  assert.equal(computeBiomeAtDistance(BIOME_CYCLE_LENGTH + 10), 'city');
+});
+
+test('generateWave always leaves at least one open passable lane across 300 seeds and all biomes', () => {
   let seed = 1337;
   const rng = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  for (let i = 0; i < 200; i++) {
-    const wave = generateWave(i * 6, rng);
+  const biomes: RunnerBiome[] = ['city', 'underground', 'sunset'];
+  let sawMetro = false;
+  let sawFever = false;
+  let sawMoving = false;
+  for (let i = 0; i < 300; i++) {
+    const b = biomes[i % biomes.length];
+    const wave = generateWave(i * 4, rng, b);
     const blockedLanes = new Set(wave.obstacles.filter((o) => o.kind === 'tall').map((o) => o.lane));
-    assert.ok(blockedLanes.size < 3, `Wave ${i} must never block all 3 lanes with tall obstacles`);
+    assert.ok(blockedLanes.size < 3, `Wave ${i} (${b}) must never block all 3 lanes with tall obstacles`);
     assert.ok(wave.nextDistance >= 15, 'Waves must maintain fair reaction gap');
+    if (wave.obstacles.some((o) => o.variant === 'metro')) sawMetro = true;
+    if (wave.pattern === 'fever') sawFever = true;
+    if (wave.pattern === 'moving') sawMoving = true;
   }
+  assert.ok(sawMetro, 'Underground biome should generate metro train obstacles');
+  assert.ok(sawFever, 'Creative wave pool should include triple-lane coin fever wave');
+  assert.ok(sawMoving, 'Creative wave pool should include moving vehicle hazard');
 });
