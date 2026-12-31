@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -261,7 +262,12 @@ export async function syncWithCloud(
   let resolvedProfile: UserProfile = localProfile;
 
   try {
-    const snap = await getDoc(profileRef);
+    let snap;
+    try {
+      snap = await getDocFromServer(profileRef);
+    } catch {
+      snap = await getDoc(profileRef);
+    }
     if (!snap.exists()) {
       if (!allowCreate) {
         return {

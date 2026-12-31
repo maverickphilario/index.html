@@ -12,7 +12,7 @@ interface ProfileViewProps {
   syncBusy: boolean;
   onSaveProfile: (next: UserProfile) => void;
   onManualSync: () => void;
-  onLinkSyncKey: (rawCode: string) => void;
+  onLinkSyncKey: (rawCode: string) => Promise<boolean> | boolean | void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -66,11 +66,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleLinkSubmit = (e: React.FormEvent) => {
+  const handleLinkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!codeInput.trim()) return;
-    onLinkSyncKey(codeInput);
-    setCodeInput('');
+    const ok = await onLinkSyncKey(codeInput);
+    if (ok !== false) {
+      setCodeInput('');
+    }
   };
 
   return (
@@ -160,6 +162,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
                   placeholder="CB-XXXX-XXXX-XXXX-XXXX"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-cream-300 bg-cream-50 focus:bg-white focus:border-cocoa-500 text-xs font-mono text-cocoa-900 outline-none uppercase"
                 />
                 <button

@@ -107,8 +107,7 @@ export default function App() {
           { allowCreate, mergeLocal }
         );
         if (!allowCreate && !result.foundExisting) {
-          showToast('Kode profil tidak ditemukan di cloud.');
-          return false;
+          return 'not_found' as const;
         }
         setSyncKey(result.syncKey);
         setProfile(result.profile);
@@ -132,14 +131,14 @@ export default function App() {
         } else if (result.uploadedCount > 0) {
           showToast(`${result.uploadedCount} catatan lokal tersinkron ke cloud.`);
         }
-        return true;
+        return 'synced' as const;
       } catch (err) {
         console.error('Cloud sync failed:', err);
         setCloudConnected(false);
         if (isManual || !allowCreate) {
           showToast('Gagal terhubung ke cloud. Data lokal tetap aman.');
         }
-        return false;
+        return 'error' as const;
       } finally {
         setSyncBusy(false);
       }
@@ -183,12 +182,14 @@ export default function App() {
     void runCloudSync(authUser, syncKey, { isManual: false, allowCreate: true, mergeLocal: true });
   }, [authReady, authUser, syncKey, runCloudSync]);
 
+  const pendingCreateKeyRef = useRef<string | null>(null);
+
   const handleLinkSyncKey = useCallback(
-    async (rawCode: string) => {
+    async (rawCode: string): Promise<boolean> => {
       const normalized = normalizeSyncKey(rawCode);
       if (!normalized) {
         showToast('Format kode tidak valid. Contoh: CB-ABCD-1234-EFGH-5678');
-        return;
+        return false;
       }
       if (!authUser) {
         showToast(
@@ -196,14 +197,34 @@ export default function App() {
             ? 'Aktifkan login Anonymous di Firebase Console terlebih dahulu.'
             : 'Sedang menyambungkan ke cloud, coba sebentar lagi.'
         );
-        return;
+        return false;
       }
-      lastSyncedKeyRef.current = `${authUser.uid}:${normalized}`;
-      await runCloudSync(authUser, normalized, {
-        isManual: false,
-        allowCreate: false,
+
+      const isSameKey = normalized === syncKeyRef.current;
+      const shouldAllowCreate = isSameKey || pendingCreateKeyRef.current === normalized;
+
+      const status = await runCloudSync(authUser, normalized, {
+        isManual: isSameKey,
+        allowCreate: shouldAllowCreate,
         mergeLocal: true,
       });
+
+      if (status === 'synced') {
+        pendingCreateKeyRef.current = null;
+        lastSyncedKeyRef.current = `${authUser.uid}:${normalized}`;
+        if (!isSameKey && shouldAllowCreate) {
+          showToast('Kode profil berhasil disambungkan & dibuat di cloud.');
+        }
+        return true;
+      }
+
+      if (status === 'not_found') {
+        pendingCreateKeyRef.current = normalized;
+        showToast(
+          'Kode belum ada di cloud. Pastikan perangkat asal sudah tersinkron, atau klik Sambung sekali lagi untuk memakai kode ini.'
+        );
+      }
+      return false;
     },
     [authUser, cloudNeedsSetup, runCloudSync, showToast]
   );
