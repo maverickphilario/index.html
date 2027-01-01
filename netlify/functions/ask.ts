@@ -1,4 +1,4 @@
-import { handleAskRequest } from '../../shared/askHandler.ts';
+import { createAskStreamResponse, handleAskRequest } from '../../shared/askHandler.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -25,6 +25,16 @@ export default async function handler(req: Request): Promise<Response> {
       status: 400,
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
+  }
+
+  const wantsStream =
+    (typeof rawBody === 'object' &&
+      rawBody !== null &&
+      (rawBody as { stream?: unknown }).stream === true) ||
+    (req.headers.get('accept') || '').includes('text/event-stream');
+
+  if (wantsStream) {
+    return createAskStreamResponse(rawBody, process.env.GEMINI_API_KEY);
   }
 
   const result = await handleAskRequest(rawBody, process.env.GEMINI_API_KEY);

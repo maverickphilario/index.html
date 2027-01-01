@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handleAskRequest } from '../shared/askHandler.ts';
+import { createAskStreamEvents, handleAskRequest, validateAskInput } from '../shared/askHandler.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -101,6 +101,37 @@ export default async function handler(
       sendJson(res, 400, { error: 'Format JSON tidak valid.' });
       return;
     }
+  }
+
+  const wantsStream =
+    (typeof rawBody === 'object' &&
+      rawBody !== null &&
+      (rawBody as { stream?: unknown }).stream === true) ||
+    String(req.headers.accept || '').includes('text/event-stream');
+
+  if (wantsStream) {
+    const check = validateAskInput(rawBody, process.env.GEMINI_API_KEY);
+    if (!check.ok) {
+      sendJson(res, check.result.status, check.result.body);
+      return;
+    }
+
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    await createAskStreamEvents(rawBody, process.env.GEMINI_API_KEY, (payload) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }
+    });
+
+    if (!res.writableEnded) {
+      res.end();
+    }
+    return;
   }
 
   const result = await handleAskRequest(rawBody, process.env.GEMINI_API_KEY);

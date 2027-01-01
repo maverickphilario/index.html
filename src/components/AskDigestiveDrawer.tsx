@@ -19,8 +19,8 @@ interface AskDigestiveDrawerProps {
 const SUGGESTED_QUESTIONS = [
   'Kenapa BAB bisa keras meski sudah minum air?',
   'Makanan khas Medan apa yang ramah pencernaan?',
-  'Apa arti skala Bristol tipe 1 sampai 7?',
-  'Tips agar pencernaan lancar di pagi hari?',
+  'Buatkan ide menu makan siang sehat dan simpel',
+  'Jelaskan secara singkat cara kerja sistem imun tubuh',
 ];
 
 function renderInlineBold(text: string): React.ReactNode[] {
@@ -99,6 +99,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
   });
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingStarted, setStreamingStarted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [includeContext, setIncludeContext] = useState(true);
   const lastFailedPromptRef = useRef<string>('');
@@ -125,8 +126,8 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
   }, [open, onClose]);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading, errorMsg]);
+    listEndRef.current?.scrollIntoView({ behavior: streamingStarted ? 'auto' : 'smooth' });
+  }, [messages, loading, streamingStarted, errorMsg]);
 
   if (!open) return null;
 
@@ -149,19 +150,105 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
       setDraft('');
     }
     setLoading(true);
+    setStreamingStarted(false);
 
     try {
       const response = await fetch('/api/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
         body: JSON.stringify({
-          messages: nextHistory.slice(-10).map((m) => ({
+          messages: nextHistory.slice(-6).map((m) => ({
             role: m.role,
             text: m.text,
           })),
           context: includeContext && hasRecords ? contextSummary : '',
+          stream: true,
         }),
       });
+
+      const contentType = response.headers.get('content-type') || '';
+
+      if (response.ok && contentType.includes('text/event-stream') && response.body) {
+        const replyId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let accumulated = '';
+        let streamError = '';
+        let bubbleInserted = false;
+
+        const appendDelta = (deltaText: string) => {
+          accumulated += deltaText;
+          if (!bubbleInserted) {
+            bubbleInserted = true;
+            setStreamingStarted(true);
+            setMessages((prev) => [...prev, { id: replyId, role: 'assistant', text: accumulated }]);
+          } else {
+            const snapshot = accumulated;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === replyId ? { ...m, text: snapshot } : m))
+            );
+          }
+        };
+
+        const processChunk = (rawChunk: string) => {
+          const lines = rawChunk.split(/\r?\n/);
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:')) continue;
+            const jsonText = line.slice(5).trim();
+            if (!jsonText) continue;
+            try {
+              const payload = JSON.parse(jsonText) as {
+                type?: string;
+                text?: string;
+                error?: string;
+              };
+              if (payload.type === 'delta' && typeof payload.text === 'string' && payload.text) {
+                appendDelta(payload.text);
+              } else if (payload.type === 'error' && payload.error) {
+                streamError = payload.error;
+              }
+            } catch {
+              // Ignore malformed partial SSE frames
+            }
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            processChunk(frame);
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processChunk(buffer);
+        }
+
+        if (streamError) {
+          setErrorMsg(streamError);
+          if (accumulated) {
+            lastFailedPromptRef.current = '';
+          }
+          return;
+        }
+
+        if (!accumulated.trim()) {
+          setErrorMsg('Asisten tidak mengembalikan jawaban. Silakan coba lagi.');
+          return;
+        }
+
+        lastFailedPromptRef.current = '';
+        return;
+      }
 
       const data = (await response.json().catch(() => ({}))) as {
         answer?: string;
@@ -186,6 +273,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
       setErrorMsg('Koneksi ke server terputus. Periksa jaringan lalu coba lagi.');
     } finally {
       setLoading(false);
+      setStreamingStarted(false);
     }
   };
 
@@ -232,7 +320,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
                 Tanya Pencernaan
               </h2>
               <p className="text-xs text-cocoa-600 truncate">
-                Diskusi soal pencernaan, makanan & hidrasi
+                Tanya apa saja — pencernaan, makanan & topik umum
               </p>
             </div>
           </div>
@@ -267,8 +355,8 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
               <div className="surface-card rounded-2xl p-4 space-y-1.5">
                 <p className="text-sm font-bold text-cocoa-900">Ada yang ingin ditanyakan?</p>
                 <p className="text-xs text-cocoa-600 leading-relaxed">
-                  Tanyakan seputar bentuk feses (skala Bristol), makanan harian atau khas daerah,
-                  kebutuhan air putih, hingga kebiasaan sehat pencernaan.
+                  Kamu bisa bertanya apa saja: mulai dari pencernaan, skala Bristol, makanan, tips
+                  belajar, teknologi, hingga obrolan dan pengetahuan umum sehari-hari.
                 </p>
               </div>
 
@@ -312,7 +400,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
             ))
           )}
 
-          {loading && (
+          {loading && !streamingStarted && (
             <div className="flex justify-start">
               <div className="bg-[#FFFDF9] border border-cream-200 rounded-2xl rounded-bl-md px-4 py-3 text-xs font-semibold text-sage-700">
                 Sedang menyiapkan jawaban...
@@ -373,7 +461,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
               rows={2}
               maxLength={1000}
               placeholder="Tulis pertanyaanmu di sini..."
-              aria-label="Pertanyaan seputar pencernaan atau makanan"
+              aria-label="Tulis pertanyaan apa saja untuk asisten"
               className="flex-1 resize-none rounded-2xl bg-cream-50 border border-cream-200 focus:bg-white focus:border-sage-600 px-3.5 py-2.5 text-sm text-cocoa-900 outline-none"
             />
             <button
@@ -386,7 +474,7 @@ export const AskDigestiveDrawer: React.FC<AskDigestiveDrawerProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-cocoa-500 text-center">
-            Informasi bersifat edukasi umum, bukan pengganti diagnosis dokter.
+            Untuk topik medis, jawaban bersifat edukasi umum, bukan pengganti diagnosis dokter.
           </p>
         </form>
       </div>
